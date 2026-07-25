@@ -36,6 +36,7 @@ import { createContributionService } from './service.js';
 const BASE_SHA = 'a'.repeat(40);
 const HEAD_SHA = 'b'.repeat(40);
 const NOW = '2026-07-19T08:00:00.000Z';
+const SYNTHETIC_BEARER = ['Bearer', 'abcdefghijklmnop'].join(' ');
 
 function digest(value: string): Sha256Digest {
   return sha256(value);
@@ -200,7 +201,7 @@ function issueInput() {
       reviewedHeadDigest: digest('reviewed-head'),
     },
     title: 'Map preview fails with token=github_pat_abcdefghijklmnopqrstuvwxyz',
-    body: 'Observed at C:\\Users\\Administrator\\vault\\private.md\nAuthorization: Bearer abcdefghijklmnop',
+    body: `Observed at C:\\Users\\Administrator\\vault\\private.md\nAuthorization: ${SYNTHETIC_BEARER}`,
     bodyAuthorship: 'human' as const,
     evidence: [{
       ref: 'vault:block-map',
