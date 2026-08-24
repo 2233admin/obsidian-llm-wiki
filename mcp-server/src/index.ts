@@ -38,6 +38,9 @@ import { createApplicationRuntime } from "./application/runtime.js";
 import { FileVaultStore } from "./vault/store.js";
 import { LegacyCompileRunAdapter } from "./compile/compile-run-port.js";
 import { LegacyAgentRunnerAdapter, PythonEvaluateRunner } from "./agent/agent-runner-port.js";
+import { createFoundationCapabilityRegistry } from "./capabilities/health.js";
+
+export { createFoundationCapabilityRegistry } from "./capabilities/health.js";
 
 // Precompiled regex patterns for performance (avoid recompilation on every call)
 const WIKILINK_RE = /\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g;
@@ -1709,6 +1712,10 @@ async function main(): Promise<void> {
   // --- Compile trigger ---
   const __dirname = dirname(fileURLToPath(import.meta.url));
   const compilerPath = resolveCompilerPath(__dirname);
+  const capabilityRegistry = createFoundationCapabilityRegistry({
+    vaultPath: config.vault_path,
+    compilerPath,
+  });
   const python = process.env.VAULT_MIND_PYTHON ?? process.env.PYTHON ?? "python";
   const vaultStore = new FileVaultStore(config.vault_path);
   const compileTrigger = new CompileTrigger({
@@ -1824,14 +1831,14 @@ async function main(): Promise<void> {
       environment: process.env,
     },
     settingsService,
-    context: {
+    context: Object.assign({
       vault: vaultFs,
       store: vaultStore,
       adapters: registry,
       config,
       logger: stderrLogger,
       dryRun: false,
-    },
+    }, { capabilities: capabilityRegistry }),
     onWriteEffect: applyWriteEffect,
   });
 

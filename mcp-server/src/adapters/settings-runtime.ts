@@ -15,6 +15,7 @@ import {
   type EmbeddingProfile,
 } from "../embedding/profile.js";
 import { qmdModelFingerprint } from "../toolchain/provider-contracts.js";
+import type { CapabilityCheck } from "../../../packages/agent-wiki-contracts/dist/src/index.js";
 
 export const DEFAULT_ENABLED_ADAPTERS = [
   "filesystem",
@@ -55,6 +56,18 @@ export interface KnowledgeAdapterProfileIssue {
   code: string;
   message: string;
   key: string;
+}
+
+/** Convert redacted runtime profile issues into stable capability checks. */
+export function capabilityChecksFromProfileIssues(
+  issues: readonly KnowledgeAdapterProfileIssue[],
+): CapabilityCheck[] {
+  return issues.map((issue) => ({
+    id: issue.code,
+    state: "fail" as const,
+    summary: issue.message,
+    detail: `Invalid setting: ${issue.key}`,
+  }));
 }
 
 interface AdapterRuntimeBase {

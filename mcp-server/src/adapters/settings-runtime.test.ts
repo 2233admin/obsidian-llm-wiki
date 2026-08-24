@@ -6,6 +6,7 @@ import { afterEach, describe, it } from "node:test";
 
 import { createSettingsService } from "../settings/settings.js";
 import {
+  capabilityChecksFromProfileIssues,
   parseLegacyKnowledgeAdaptersYaml,
   resolveKnowledgeAdaptersRuntimeProfile,
   resolveKnowledgeAdapterSecret,
@@ -411,5 +412,18 @@ adapters:
     assert.equal(profile.memu.valid, false);
     assert.equal(profile.memu.dsn, "");
     assert.equal(JSON.stringify(profile).includes(legacySecret), false);
+  });
+
+  it("maps redacted profile issues to stable health checks without values", () => {
+    const checks = capabilityChecksFromProfileIssues([
+      { code: "memu-dsn-invalid", message: "MemU DSN is invalid.", key: "adapters.memu.dsn" },
+    ]);
+    assert.deepEqual(checks, [{
+      id: "memu-dsn-invalid",
+      state: "fail",
+      summary: "MemU DSN is invalid.",
+      detail: "Invalid setting: adapters.memu.dsn",
+    }]);
+    assert.equal(JSON.stringify(checks).includes("password"), false);
   });
 });
