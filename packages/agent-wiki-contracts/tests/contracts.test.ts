@@ -145,6 +145,14 @@ describe("Agent Wiki shared contracts", () => {
       for (const key of schema.required) assert.ok(key in value, `${caseNames[index]} requires ${key}`);
       for (const key of Object.keys(value)) assert.ok(key in schema.properties, `${caseNames[index]} declares ${key}`);
     });
+
+    const profileSchema = json("../schemas/toolchain-capability-profile.schema.json") as JsonSchema;
+    const profile = fixture.cases.toolchainCapabilityProfile;
+    assertMatchesSchema(profile, profileSchema);
+    assert.throws(
+      () => assertMatchesSchema({ ...profile, health: "unknown" }, profileSchema),
+      /allowed value/,
+    );
   });
 
   test("validates the capability health fixture and rejects invalid states", () => {
