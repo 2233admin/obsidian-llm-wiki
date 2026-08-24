@@ -58,15 +58,43 @@ export interface KnowledgeAdapterProfileIssue {
   key: string;
 }
 
-/** Convert redacted runtime profile issues into stable capability checks. */
+const PROFILE_ISSUE_SUMMARIES: Readonly<Record<string, string>> = Object.freeze({
+  "embedding-endpoint-invalid": "Embedding endpoint is invalid.",
+  "embedding-default-profile-invalid": "Default embedding profile is invalid.",
+  "embedding-profile-invalid": "Embedding profile binding is invalid.",
+  "memu-embedding-profile-missing": "MemU embedding profile is missing.",
+  "memu-user-missing": "MemU user ID is missing.",
+  "adapter-endpoint-missing": "Adapter endpoint is missing.",
+  "adapter-endpoint-invalid": "Adapter endpoint is invalid.",
+  "memu-dsn-invalid": "MemU connection settings are invalid.",
+  "adapter-number-invalid": "Adapter numeric setting is invalid.",
+  "adapter-path-invalid": "Adapter path setting is invalid.",
+  "adapter-list-invalid": "Adapter list setting is invalid.",
+  "adapter-secret-unavailable": "Adapter credential is unavailable.",
+  "hindsight-bank-missing": "Hindsight bank ID is missing.",
+  "hindsight-timeout-invalid": "Hindsight timeout is invalid.",
+  "graphify-auto-rescan-invalid": "Graphify auto-rescan setting is invalid.",
+  "kanban-glob-missing": "Kanban glob is missing.",
+  "qmd-binary-missing": "QMD binary is missing.",
+  "qmd-collections-invalid": "QMD collections are invalid.",
+  "embedding-index-profiles-invalid": "Embedding index profile settings are invalid.",
+  "embedding-index-profile-invalid": "Embedding index profile binding is invalid.",
+  "adapter-enablement-invalid": "Adapter enablement settings are invalid.",
+  "adapter-enablement-unknown": "Adapter enablement includes an unknown adapter.",
+});
+
+const UNKNOWN_PROFILE_ISSUE_SUMMARY = "Capability profile setting is invalid.";
+const PROFILE_ISSUE_DETAIL = "Review the capability settings.";
+
+/** Convert runtime profile issues into fixed, non-sensitive capability checks. */
 export function capabilityChecksFromProfileIssues(
   issues: readonly KnowledgeAdapterProfileIssue[],
 ): CapabilityCheck[] {
   return issues.map((issue) => ({
     id: issue.code,
     state: "fail" as const,
-    summary: issue.message,
-    detail: `Invalid setting: ${issue.key}`,
+    summary: PROFILE_ISSUE_SUMMARIES[issue.code] ?? UNKNOWN_PROFILE_ISSUE_SUMMARY,
+    detail: PROFILE_ISSUE_DETAIL,
   }));
 }
 

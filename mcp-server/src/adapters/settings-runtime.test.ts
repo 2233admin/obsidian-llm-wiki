@@ -416,14 +416,24 @@ adapters:
 
   it("maps redacted profile issues to stable health checks without values", () => {
     const checks = capabilityChecksFromProfileIssues([
-      { code: "memu-dsn-invalid", message: "MemU DSN is invalid.", key: "adapters.memu.dsn" },
+      { code: "memu-dsn-invalid", message: "super-secret password should never leave settings", key: "adapters.memu.dsn.password" },
+      { code: "unknown-profile-issue", message: "another-secret", key: "credentials.dsn" },
     ]);
     assert.deepEqual(checks, [{
       id: "memu-dsn-invalid",
       state: "fail",
-      summary: "MemU DSN is invalid.",
-      detail: "Invalid setting: adapters.memu.dsn",
+      summary: "MemU connection settings are invalid.",
+      detail: "Review the capability settings.",
+    }, {
+      id: "unknown-profile-issue",
+      state: "fail",
+      summary: "Capability profile setting is invalid.",
+      detail: "Review the capability settings.",
     }]);
-    assert.equal(JSON.stringify(checks).includes("password"), false);
+    const serialized = JSON.stringify(checks);
+    assert.equal(serialized.includes("super-secret"), false);
+    assert.equal(serialized.includes("another-secret"), false);
+    assert.equal(serialized.includes("adapters.memu.dsn.password"), false);
+    assert.equal(serialized.includes("credentials.dsn"), false);
   });
 });

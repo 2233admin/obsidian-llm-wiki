@@ -19,7 +19,7 @@ export class CapabilityHealthRegistry implements CapabilityRegistry {
     if (this.descriptors.some((registered) => registered.id === descriptor.id)) {
       throw new Error(`Capability "${descriptor.id}" is already registered`);
     }
-    this.descriptors.push(descriptor);
+    this.descriptors.push(Object.freeze({ ...descriptor }));
   }
 
   list(): readonly CapabilityDescriptor[] {

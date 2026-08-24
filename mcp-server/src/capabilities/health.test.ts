@@ -60,6 +60,60 @@ describe("CapabilityHealthRegistry", () => {
     assert.throws(() => registry.register(descriptor("first")), /already registered/);
   });
 
+  it("snapshots mutable descriptors before registration", async () => {
+    const registry = new CapabilityHealthRegistry();
+    const descriptor = {
+      id: "stable",
+      version: "1",
+      displayName: "Stable",
+      required: true,
+      probe: async () => ({
+        id: "stable",
+        version: "1",
+        state: "available" as const,
+        displayName: "Stable",
+        summary: "ready",
+        required: true,
+        checks: [],
+        observedAt: new Date().toISOString(),
+      }),
+    };
+
+    registry.register(descriptor);
+    descriptor.id = "mutated";
+    descriptor.version = "999";
+    descriptor.displayName = "Mutated";
+    descriptor.required = false;
+    descriptor.probe = async () => { throw new Error("mutated probe"); };
+    assert.throws(() => registry.register({ ...descriptor, id: "stable" }), /already registered/);
+
+    const [result] = await registry.health(context());
+    const [listed] = registry.list();
+    assert.deepEqual(listed && {
+      id: listed.id,
+      version: listed.version,
+      displayName: listed.displayName,
+      required: listed.required,
+    }, {
+      id: "stable",
+      version: "1",
+      displayName: "Stable",
+      required: true,
+    });
+    assert.equal(result?.id, "stable");
+    assert.equal(result?.version, "1");
+    assert.equal(result?.displayName, "Stable");
+    assert.equal(result?.required, true);
+    assert.equal(result?.state, "available");
+
+    try {
+      listed!.displayName = "mutated from list";
+    } catch (error) {
+      assert.ok(error instanceof TypeError);
+    }
+    assert.equal(registry.list()[0]?.displayName, "Stable");
+  });
+
   it("converts a thrown probe into deterministic unavailable health", async () => {
     const registry = new CapabilityHealthRegistry();
     registry.register({
@@ -110,9 +164,40 @@ describe("foundation capability projections", () => {
     assert.equal(profile.embeddings.valid, true);
   });
 
+  it("redacts secret profile diagnostics in registry health", async () => {
+    const profile = context().runtimeProfile;
+    const runtimeProfile = {
+      ...profile,
+      embeddings: {
+        ...profile.embeddings,
+        valid: false,
+        issues: [{
+          code: "embedding-endpoint-invalid",
+          message: "endpoint contains super-secret and password=hidden",
+          key: "embeddings.endpoint.password",
+        }],
+      },
+    } as KnowledgeAdaptersRuntimeProfile;
+    const results = await createFoundationCapabilityRegistry().health(context({ runtimeProfile }));
+    const embedding = results.find((item) => item.id === "embedding");
+    const serialized = JSON.stringify(embedding);
+
+    assert.equal(serialized.includes("super-secret"), false);
+    assert.equal(serialized.includes("password=hidden"), false);
+    assert.equal(serialized.includes("embeddings.endpoint.password"), false);
+    assert.equal(serialized.includes("embedding-endpoint-invalid"), true);
+    assert.deepEqual(embedding?.checks, [{
+      id: "embedding-endpoint-invalid",
+      state: "fail",
+      summary: "Embedding endpoint is invalid.",
+      detail: "Review the capability settings.",
+    }]);
+  });
+
   it("does not include secret DSNs in profile health", () => {
     const health = projectProfileHealth("memu", "MemU", true, false, [{ code: "memu-dsn-invalid", key: "adapters.memu.dsn", message: "MemU DSN is invalid." }], false);
     assert.equal(JSON.stringify(health).includes("super-secret"), false);
     assert.equal(JSON.stringify(health).includes("memu-dsn-invalid"), true);
+    assert.equal(JSON.stringify(health).includes("adapters.memu.dsn"), false);
   });
 });
