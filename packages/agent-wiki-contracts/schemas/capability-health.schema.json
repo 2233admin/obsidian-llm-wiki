@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.llmwiki.org/agent-wiki/v1/capability-health.schema.json",
+  "type": "object",
+  "required": ["id", "version", "state", "displayName", "summary", "required", "checks", "observedAt"],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/identifier" },
+    "version": { "$ref": "common.schema.json#/$defs/identifier" },
+    "state": { "$ref": "#/$defs/capabilityState" },
+    "displayName": { "type": "string", "minLength": 1 },
+    "summary": { "type": "string", "minLength": 1 },
+    "required": { "type": "boolean" },
+    "checks": { "type": "array", "items": { "$ref": "#/$defs/capabilityCheck" } },
+    "remediation": { "type": "array", "items": { "$ref": "#/$defs/capabilityRemediation" } },
+    "observedAt": { "$ref": "common.schema.json#/$defs/timestamp" }
+  },
+  "$defs": {
+    "capabilityState": { "enum": ["available", "degraded", "unavailable", "disabled"] },
+    "capabilityCheck": {
+      "type": "object",
+      "required": ["id", "state", "summary"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/identifier" },
+        "state": { "enum": ["pass", "warn", "fail", "skipped"] },
+        "summary": { "type": "string", "minLength": 1 },
+        "detail": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "capabilityRemediation": {
+      "type": "object",
+      "required": ["id", "label", "action"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/identifier" },
+        "label": { "type": "string", "minLength": 1 },
+        "action": { "enum": ["open-settings", "choose-path", "install-dependency", "retry", "documentation"] },
+        "target": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

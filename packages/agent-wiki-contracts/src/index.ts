@@ -34,6 +34,7 @@ export const DIAGNOSTIC_CODES = [
 
 export const EVIDENCE_TIERS = ["compiled", "raw-evidence", "adapter-evidence"] as const;
 export const FRESHNESS_STATES = ["fresh", "stale", "unknown", "incompatible"] as const;
+export const CAPABILITY_STATES = ["available", "degraded", "unavailable", "disabled"] as const;
 export const CAPABILITY_NAMES = [
   "adapters.status",
   "browser.bridge",
@@ -73,7 +74,34 @@ export type ProviderId = (typeof PROVIDER_IDS)[number];
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 export type EvidenceTier = (typeof EVIDENCE_TIERS)[number];
 export type FreshnessState = (typeof FRESHNESS_STATES)[number];
+export type CapabilityState = (typeof CAPABILITY_STATES)[number];
 export type CapabilityName = (typeof CAPABILITY_NAMES)[number];
+
+export interface CapabilityHealth {
+  id: string;
+  version: string;
+  state: CapabilityState;
+  displayName: string;
+  summary: string;
+  required: boolean;
+  checks: readonly CapabilityCheck[];
+  remediation?: readonly CapabilityRemediation[];
+  observedAt: string;
+}
+
+export interface CapabilityCheck {
+  id: string;
+  state: "pass" | "warn" | "fail" | "skipped";
+  summary: string;
+  detail?: string;
+}
+
+export interface CapabilityRemediation {
+  id: string;
+  label: string;
+  action: "open-settings" | "choose-path" | "install-dependency" | "retry" | "documentation";
+  target?: string;
+}
 
 export interface EmbeddingFingerprint {
   schemaVersion: typeof AGENT_WIKI_CONTRACT_VERSION;
@@ -104,7 +132,7 @@ export interface ToolchainCapabilityProfile {
   profileRevision: string;
   invocationMode: "filesystem" | "cli" | "http" | "sdk";
   compatibility: "compatible" | "partial" | "incompatible" | "unknown";
-  health: "available" | "degraded" | "unavailable" | "disabled";
+  health: CapabilityState;
   capabilities: CapabilityName[];
   missingCapabilities: CapabilityName[];
   diagnosticCodes: DiagnosticCode[];

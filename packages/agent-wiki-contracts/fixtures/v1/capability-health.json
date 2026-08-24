@@ -1,0 +1,30 @@
+{
+  "id": "query.hybrid",
+  "version": "1",
+  "state": "degraded",
+  "displayName": "Hybrid query",
+  "summary": "Lexical retrieval is available while semantic retrieval is unavailable.",
+  "required": true,
+  "checks": [
+    {
+      "id": "query-lexical",
+      "state": "pass",
+      "summary": "Lexical retrieval responded successfully."
+    },
+    {
+      "id": "query-semantic",
+      "state": "warn",
+      "summary": "Semantic retrieval is not configured.",
+      "detail": "Configure an embedding provider to enable semantic retrieval."
+    }
+  ],
+  "remediation": [
+    {
+      "id": "configure-embeddings",
+      "label": "Configure embeddings",
+      "action": "open-settings",
+      "target": "settings.embeddings"
+    }
+  ],
+  "observedAt": "2026-07-23T00:00:00.000Z"
+}

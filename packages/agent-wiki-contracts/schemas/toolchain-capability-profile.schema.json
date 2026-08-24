@@ -10,7 +10,7 @@
     "invocationMode": { "enum": ["filesystem", "cli", "http", "sdk"] },
     "observedVersion": { "type": "string" },
     "compatibility": { "enum": ["compatible", "partial", "incompatible", "unknown"] },
-    "health": { "enum": ["available", "degraded", "unavailable", "disabled"] },
+    "health": { "$ref": "capability-health.schema.json#/$defs/capabilityState" },
     "capabilities": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.schema.json#/$defs/capabilityName" } },
     "missingCapabilities": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.schema.json#/$defs/capabilityName" } },
     "diagnosticCodes": { "type": "array", "uniqueItems": true, "items": { "$ref": "common.schema.json#/$defs/diagnosticCode" } },
