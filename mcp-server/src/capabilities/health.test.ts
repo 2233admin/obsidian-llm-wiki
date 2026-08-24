@@ -133,7 +133,7 @@ describe("CapabilityHealthRegistry", () => {
       detail: "The capability probe raised an exception.",
     }]);
     assert.equal(JSON.stringify(result).includes("secret probe detail"), false);
-    assert.match(result?.observedAt ?? "", /^\\d{4}-\\d{2}-\\d{2}T/);
+    assert.match(result?.observedAt ?? "", /^\d{4}-\d{2}-\d{2}T/);
   });
 });
 
