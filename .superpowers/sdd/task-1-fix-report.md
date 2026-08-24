@@ -2,10 +2,14 @@
 
 - status: DONE_WITH_CONCERNS
 - implementation commit: `1ddee43`
+- follow-up commit: `bb874db`
 - follow-up commit message: `test: cover capability profile schema references`
 
 ## Files changed
 
+Files changed by the follow-up delta `1ddee43..bb874db`:
+
+- `.superpowers/sdd/task-1-report.md`
 - `packages/agent-wiki-contracts/tests/contracts.test.ts`
   - Validated `fixtures/v1/serialization-cases.json`'s `toolchainCapabilityProfile` against `toolchain-capability-profile.schema.json` with the existing `assertMatchesSchema` helper.
   - Covered the referenced capability health state and added a negative assertion for an invalid health state.
