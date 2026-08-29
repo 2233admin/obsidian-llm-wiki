@@ -1,4 +1,5 @@
 import { Menu, setIcon } from "obsidian";
+import type { Component } from "obsidian";
 import { showItemInFolder } from "../utils/shell";
 import { TOOL_CONFIGS } from "../tool-configs";
 import { TOOL_SVGS, renderToolIcon } from "../tool-icons";
@@ -9,6 +10,7 @@ export class ListPanel {
 	private containerEl: HTMLElement;
 	private store: SkillStore;
 	private onSelect: (item: SkillItem) => void;
+	private registerDomEvent: Component["registerDomEvent"];
 	private selectedId: string | null = null;
 	private inputEl: HTMLInputElement | null = null;
 	private listEl: HTMLElement | null = null;
@@ -21,11 +23,13 @@ export class ListPanel {
 	constructor(
 		containerEl: HTMLElement,
 		store: SkillStore,
-		onSelect: (item: SkillItem) => void
+		onSelect: (item: SkillItem) => void,
+		registerDomEvent: Component["registerDomEvent"],
 	) {
 		this.containerEl = containerEl;
 		this.store = store;
 		this.onSelect = onSelect;
+		this.registerDomEvent = registerDomEvent;
 	}
 
 	setSelected(id: string | null): void {
@@ -82,7 +86,7 @@ export class ListPanel {
 							this.closeDropdown();
 						}
 					};
-					window.setTimeout(() => activeDocument.addEventListener("click", close), 0);
+					this.registerDomEvent(activeDocument, "click", close);
 					this.outsideClickCleanup = () => activeDocument.removeEventListener("click", close);
 				}
 			});

@@ -1,4 +1,5 @@
 import { setIcon } from "obsidian";
+import type { Component } from "obsidian";
 import type { ConversationStore } from "../conversations/store";
 import type { ConversationItem, ConversationSort, ConversationDateRange } from "../types";
 
@@ -36,6 +37,7 @@ export class ConversationListPanel {
 	private containerEl: HTMLElement;
 	private store: ConversationStore;
 	private onSelect: (item: ConversationItem) => void;
+	private registerDomEvent: Component["registerDomEvent"];
 	private selectedUuid: string | null = null;
 	private inputEl: HTMLInputElement | null = null;
 	private toolbarEl: HTMLElement | null = null;
@@ -44,11 +46,13 @@ export class ConversationListPanel {
 	constructor(
 		containerEl: HTMLElement,
 		store: ConversationStore,
-		onSelect: (item: ConversationItem) => void
+		onSelect: (item: ConversationItem) => void,
+		registerDomEvent: Component["registerDomEvent"],
 	) {
 		this.containerEl = containerEl;
 		this.store = store;
 		this.onSelect = onSelect;
+		this.registerDomEvent = registerDomEvent;
 	}
 
 	setSelected(uuid: string | null): void {
@@ -112,7 +116,7 @@ export class ConversationListPanel {
 				this.closeAllDropdowns();
 			}
 		};
-		window.setTimeout(() => activeDocument.addEventListener("click", close), 0);
+		this.registerDomEvent(activeDocument, "click", close);
 		this.outsideClickCleanup = () => activeDocument.removeEventListener("click", close);
 	}
 

@@ -107,8 +107,11 @@ export class AgentfilesView extends ItemView {
 			() => this.toggleConversations(),
 			this.conversationStore
 		);
-		this.listPanel = new ListPanel(this.skillListWrapperEl, this.store, (item: SkillItem) =>
-			this.onSelectItem(item)
+		this.listPanel = new ListPanel(
+			this.skillListWrapperEl,
+			this.store,
+			(item: SkillItem) => this.onSelectItem(item),
+			this.registerDomEvent.bind(this),
 		);
 		this.detailPanel = new DetailPanel(
 			this.skillDetailWrapperEl,
@@ -124,7 +127,8 @@ export class AgentfilesView extends ItemView {
 		this.convListPanel = new ConversationListPanel(
 			this.convListWrapperEl,
 			this.conversationStore,
-			(item) => this.onSelectConversation(item)
+			(item) => this.onSelectConversation(item),
+			this.registerDomEvent.bind(this),
 		);
 		this.convDetailPanel = new ConversationDetailPanel(
 			this.convDetailWrapperEl,
@@ -301,8 +305,8 @@ export class AgentfilesView extends ItemView {
 			startX = e.clientX;
 			startWidth = parseInt(container.style.getPropertyValue(cssVar)) || panel.offsetWidth;
 			handle.addClass("is-dragging");
-			activeDocument.addEventListener("mousemove", onMouseMove);
-			activeDocument.addEventListener("mouseup", onMouseUp);
+			this.registerDomEvent(activeDocument, "mousemove", onMouseMove);
+			this.registerDomEvent(activeDocument, "mouseup", onMouseUp);
 			this.dragCleanup = onMouseUp;
 		});
 
