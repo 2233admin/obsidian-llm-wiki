@@ -49,7 +49,7 @@ function assertSharedTokenFree(vault: string, token: string): void {
   }
 }
 
-describe('fleet workflow acceptance harness safety', () => {
+describe.serial('fleet workflow acceptance harness safety', () => {
 
   beforeAll(() => {
     ensureSharedPackageBuild();

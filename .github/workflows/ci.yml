@@ -145,7 +145,7 @@ jobs:
           python-version: "3.11"
       - run: cd mcp-server && npm ci
       - run: cd mcp-server && npm run platforms:build
-      - run: bun test scripts/verify_fleet_workflow.test.ts
+      - run: bun test --max-concurrency=1 scripts/verify_fleet_workflow.test.ts
       - run: bun scripts/verify_fleet_workflow.ts --phase all --json
 
   windows-filesystem:

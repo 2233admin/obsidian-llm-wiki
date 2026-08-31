@@ -58,7 +58,7 @@ jobs:
       - run: cd compiler && ruff check . ../run_aide.py
       - run: python -m pytest tests/ -q --ignore=compiler/
       - run: python -m pytest compiler/tests/ -q
-      - run: bun test scripts/verify_fleet_workflow.test.ts
+      - run: bun test --max-concurrency=1 scripts/verify_fleet_workflow.test.ts
       - run: bun scripts/verify_fleet_workflow.ts --phase all --json
       - run: npx -y @fission-ai/openspec@1.6.0 validate --all --strict
       - name: Smoke-test shipped MCP bundle operations
