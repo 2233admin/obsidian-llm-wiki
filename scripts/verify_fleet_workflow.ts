@@ -48,6 +48,28 @@ const SHARED_PACKAGE_BUILDS = [
     config: resolve(PACKAGE_ROOT, 'problem-intake/tsconfig.build.json'),
   },
 ] as const;
+
+const SHARED_BUILD_IDENTITY_FILE = '.fleet-build-identity';
+
+function sharedPackageSourceDigest(): string {
+  const sourceManifest = SHARED_PACKAGE_BUILDS.flatMap(({ config }, packageIndex) => {
+    const packageRoot = dirname(config);
+    const metadata = ['package.json', 'tsconfig.json', 'tsconfig.build.json'].map((path) => ({
+      packageIndex,
+      path,
+      digest: sha256(readFileSync(join(packageRoot, path))),
+    }));
+    const source = walkEntries(join(packageRoot, 'src'))
+      .filter(({ directory }) => !directory)
+      .map(({ path }) => ({
+        packageIndex,
+        path: `src/${path}`,
+        digest: sha256(readFileSync(join(packageRoot, 'src', path))),
+      }));
+    return [...metadata, ...source];
+  });
+  return sha256(JSON.stringify(sourceManifest));
+}
 const VISUAL_WORKSPACE_CONTRACT_LINK = resolve(
   PACKAGE_ROOT,
   'visual-workspace/node_modules/@obsidian-llm-wiki/agent-wiki-contracts',
@@ -63,15 +85,20 @@ function ensureVisualWorkspaceContractLink(): void {
   );
 }
 
-function ensureSharedPackageBuild(): void {
+export function ensureSharedPackageBuild(): void {
   ensureVisualWorkspaceContractLink();
-  const missingBuilds = SHARED_PACKAGE_BUILDS.filter(({ entrypoint }) => !existsSync(entrypoint));
-  if (missingBuilds.length === 0) return;
+  const identity = sharedPackageSourceDigest();
+  if (SHARED_PACKAGE_BUILDS.every(({ entrypoint, output }) =>
+    existsSync(entrypoint)
+    && existsSync(join(output, SHARED_BUILD_IDENTITY_FILE))
+    && readFileSync(join(output, SHARED_BUILD_IDENTITY_FILE), 'utf8').trim() === identity)) {
+    return;
+  }
 
   const tsc = resolve(MCP_SERVER_DIR, 'node_modules/typescript/bin/tsc');
   assert(existsSync(tsc), `Fleet verifier requires MCP build dependencies; missing ${tsc}`);
   const typeRoots = resolve(MCP_SERVER_DIR, 'node_modules/@types');
-  for (const { output, config } of missingBuilds) {
+  for (const { output, config } of SHARED_PACKAGE_BUILDS) {
     rmSync(output, { recursive: true, force: true });
     execFileSync(process.execPath, [tsc, '-p', config, '--typeRoots', typeRoots], {
       cwd: MCP_SERVER_DIR,
@@ -82,6 +109,9 @@ function ensureSharedPackageBuild(): void {
     SHARED_PACKAGE_BUILDS.every(({ entrypoint }) => existsSync(entrypoint)),
     'Fleet verifier platform prerequisite did not produce every required shared package entrypoint',
   );
+  for (const { output } of SHARED_PACKAGE_BUILDS) {
+    writeFileSync(join(output, SHARED_BUILD_IDENTITY_FILE), `${identity}\n`);
+  }
 }
 
 ensureSharedPackageBuild();
