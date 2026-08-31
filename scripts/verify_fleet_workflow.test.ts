@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { describe, test } from 'bun:test';
-import { assertArtifactOnlyCommitRange, assertPortableBaseHead, runPythonCommand } from './verify_fleet_workflow';
+import { assertArtifactOnlyCommitRange, assertPortableBaseHead, ensureSharedPackageBuild, runPythonCommand } from './verify_fleet_workflow';
 
 const ROOT = resolve(import.meta.dir, '..');
 const SCRIPT = resolve(import.meta.dir, 'verify_fleet_workflow.ts');
@@ -54,6 +54,19 @@ describe('fleet workflow acceptance harness safety', () => {
     const result = invoke(['--help']);
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.match(result.stdout, /--require-clean\s+Reject tracked or untracked worktree changes before acceptance/);
+  });
+
+  test('rebuilds shared outputs instead of accepting stale generated entrypoints', () => {
+    const entrypoint = join(ROOT, 'packages/problem-intake/dist/src/index.js');
+    const identity = join(ROOT, 'packages/problem-intake/dist/.fleet-build-identity');
+    assert.equal(existsSync(entrypoint), true);
+    const staleOutput = 'stale output from another source revision';
+    writeFileSync(entrypoint, staleOutput);
+    writeFileSync(identity, 'stale build identity\n');
+
+    ensureSharedPackageBuild();
+
+    assert.notEqual(readFileSync(entrypoint, 'utf8'), staleOutput);
   });
 
   test('runPythonCommand invokes Windows .cmd wrappers without interpreting argument metacharacters', () => {
