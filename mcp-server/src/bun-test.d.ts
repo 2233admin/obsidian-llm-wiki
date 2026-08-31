@@ -1,8 +1,8 @@
 declare module "bun:test" {
   export {
-    afterAll,
+    after as afterAll,
     afterEach,
-    beforeAll,
+    before as beforeAll,
     beforeEach,
     describe,
     it,
