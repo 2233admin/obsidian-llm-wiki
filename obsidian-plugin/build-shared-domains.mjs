@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ensureLocalPackageLink } from "../scripts/ensure-local-package-link.mjs";
 
 const pluginRoot = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(pluginRoot, "..");
@@ -15,13 +16,6 @@ function ensureNodeModuleLink(packageRoot, packageName, targetRoot) {
   symlinkSync(targetRoot, dependencyLink, "junction");
 }
 
-function ensureLocalPackageLink(packageRoot, scope, packageName, targetRoot) {
-  const dependencyRoot = join(packageRoot, "node_modules", scope);
-  const dependencyLink = join(dependencyRoot, packageName);
-  if (existsSync(dependencyLink)) return;
-  mkdirSync(dependencyRoot, { recursive: true });
-  symlinkSync(targetRoot, dependencyLink, "junction");
-}
 for (const domain of ["agent-wiki-contracts", "settings-platform", "agent-domain", "visual-workspace", "problem-intake"]) {
   const domainRoot = join(repositoryRoot, "packages", domain);
   rmSync(join(domainRoot, "dist"), { recursive: true, force: true });

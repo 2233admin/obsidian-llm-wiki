@@ -28,6 +28,7 @@ import type { makeProjectOps as makeProjectOpsType } from '../mcp-server/src/pro
 import type { makeWorkflowOps as makeWorkflowOpsType } from '../mcp-server/src/workflow/workflow.ts';
 import type { fingerprintRecoveryValue as fingerprintRecoveryValueType } from '../mcp-server/src/project-hub/contract-support.ts';
 import type { Operation, OperationContext } from '../mcp-server/src/core/types.ts';
+import { ensureLocalPackageLink } from './ensure-local-package-link.mjs';
 
 const MCP_SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../mcp-server');
 const PACKAGE_ROOT = resolve(MCP_SERVER_DIR, '../packages');
@@ -86,12 +87,11 @@ const VISUAL_WORKSPACE_CONTRACT_LINK = resolve(
 );
 
 function ensureVisualWorkspaceContractLink(): void {
-  if (existsSync(VISUAL_WORKSPACE_CONTRACT_LINK)) return;
-  mkdirSync(dirname(VISUAL_WORKSPACE_CONTRACT_LINK), { recursive: true });
-  symlinkSync(
+  ensureLocalPackageLink(
+    resolve(PACKAGE_ROOT, 'visual-workspace'),
+    '@obsidian-llm-wiki',
+    'agent-wiki-contracts',
     resolve(PACKAGE_ROOT, 'agent-wiki-contracts'),
-    VISUAL_WORKSPACE_CONTRACT_LINK,
-    process.platform === 'win32' ? 'junction' : 'dir',
   );
 }
 
