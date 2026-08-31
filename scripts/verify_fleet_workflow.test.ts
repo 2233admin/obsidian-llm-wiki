@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { beforeAll, describe, test } from 'bun:test';
@@ -263,6 +263,68 @@ describe('fleet workflow acceptance harness safety', () => {
     }
   });
 
+  test('rejects a symlinked acceptance parent before any writes', () => {
+    const root = mkdtempSync(join(tmpdir(), 'llmwiki-fleet-symlink-parent-'));
+    const vault = join(root, 'vault');
+    const deviceState = join(root, 'device');
+    const outside = join(root, 'outside');
+    mkdirSync(vault, { recursive: true });
+    mkdirSync(deviceState, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    try {
+      symlinkSync(outside, join(vault, '01-Projects'), process.platform === 'win32' ? 'junction' : 'dir');
+      const result = invoke(['--phase', 'prepare', '--vault', vault, '--device-state', deviceState, '--json']);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /refusing symlinked acceptance path/i);
+      assert.deepEqual(readdirSync(outside), []);
+      assert.equal(existsSync(join(vault, '.llmwiki-fleet-acceptance.json')), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('rejects broken symlinks at protected final outputs', () => {
+    for (const [label, file] of [
+      ['acceptance marker', '.llmwiki-fleet-acceptance.json'],
+      ['machine-local proof', 'fleet-local-proof.json'],
+    ] as const) {
+      const root = mkdtempSync(join(tmpdir(), `llmwiki-fleet-broken-${label.replaceAll(' ', '-')}-`));
+      const vault = join(root, 'vault');
+      const deviceState = join(root, 'device');
+      mkdirSync(vault, { recursive: true });
+      mkdirSync(deviceState, { recursive: true });
+      const path = label === 'acceptance marker' ? join(vault, file) : join(deviceState, file);
+      try {
+        symlinkSync(join(root, 'missing-protected-target'), path, 'file');
+        const result = invoke(['--phase', 'prepare', '--vault', vault, '--device-state', deviceState, '--json']);
+        assert.notEqual(result.status, 0, label);
+        assert.match(result.stderr, /refusing symlinked acceptance path/i, label);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+
+  test('rejects a missing root leaf below a symlinked parent', () => {
+    const root = mkdtempSync(join(tmpdir(), 'llmwiki-fleet-root-symlink-'));
+    const linkParent = join(root, 'linked-parent');
+    const outside = join(root, 'outside');
+    const vault = join(linkParent, 'missing-vault');
+    const deviceState = join(root, 'device');
+    mkdirSync(outside, { recursive: true });
+    mkdirSync(deviceState, { recursive: true });
+    try {
+      symlinkSync(outside, linkParent, process.platform === 'win32' ? 'junction' : 'dir');
+      const result = invoke(['--phase', 'prepare', '--vault', vault, '--device-state', deviceState, '--json']);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /refusing symlinked local vault root/i);
+      assert.deepEqual(readdirSync(outside), []);
+      assert.equal(existsSync(vault), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   test('missing and wrong capabilities reject without mutation; secure file injection succeeds without leakage', () => {
     const root = mkdtempSync(join(tmpdir(), 'llmwiki-fleet-capability-'));
     const localVault = join(root, 'local-vault');

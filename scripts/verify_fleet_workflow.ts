@@ -13,6 +13,7 @@ import {
   rmSync,
   symlinkSync,
   writeFileSync,
+  type Stats,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -614,6 +615,26 @@ function safePath(root: string, relativePath: string): string {
   return target;
 }
 
+function lstatIfPresent(path: string): Stats | undefined {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+function assertNoSymlinkPath(path: string, label: string): void {
+  let cursor = resolve(path);
+  while (true) {
+    const stat = lstatIfPresent(cursor);
+    assert.equal(stat?.isSymbolicLink() ?? false, false, `refusing symlinked ${label}: ${cursor}`);
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+}
+
 function isInside(parent: string, child: string): boolean {
   const parentRoot = resolve(parent);
   const childRoot = resolve(child);
@@ -636,15 +657,15 @@ function assertLocalSecretPath(path: string, label: string): void {
 }
 
 function assertIndependentRoots(localVault: string, remoteVault: string, deviceState: string, phase: Phase): void {
-  if (existsSync(localVault)) assert.equal(lstatSync(localVault).isSymbolicLink(), false, 'local vault root cannot be a symlink');
-  if (existsSync(deviceState)) assert.equal(lstatSync(deviceState).isSymbolicLink(), false, 'device-state root cannot be a symlink');
+  assertNoSymlinkPath(localVault, 'local vault root');
+  assertNoSymlinkPath(deviceState, 'device-state root');
   assert.equal(
     isInside(localVault, deviceState) || isInside(deviceState, localVault),
     false,
     '--device-state and --vault must be independent roots',
   );
   if (phase === 'all') {
-    if (existsSync(remoteVault)) assert.equal(lstatSync(remoteVault).isSymbolicLink(), false, 'remote vault root cannot be a symlink');
+    assertNoSymlinkPath(remoteVault, 'remote vault root');
     assert.equal(
       isInside(localVault, remoteVault) || isInside(remoteVault, localVault),
       false,
@@ -659,22 +680,37 @@ function assertIndependentRoots(localVault: string, remoteVault: string, deviceS
 }
 
 function assertNoSymlinkSegments(root: string, relativePath: string): void {
-  const parts = relativePath.replaceAll('\\', '/').split('/').filter(Boolean);
-  let cursor = resolve(root);
-  for (const part of parts.slice(0, -1)) {
-    cursor = join(cursor, part);
-    if (!existsSync(cursor)) break;
-    assert.equal(lstatSync(cursor).isSymbolicLink(), false, `refusing symlinked acceptance path: ${cursor}`);
-  }
+  assertNoSymlinkPath(safePath(root, relativePath), 'acceptance path');
+}
+
+function ensureDirectory(path: string, label: string): void {
+  assertNoSymlinkPath(path, label);
+  mkdirSync(path, { recursive: true });
+  assertNoSymlinkPath(path, label);
+}
+
+function writeText(path: string, value: string, label: string): void {
+  assertNoSymlinkPath(path, label);
+  ensureDirectory(dirname(path), `${label} parent`);
+  assertNoSymlinkPath(path, label);
+  writeFileSync(path, value, 'utf-8');
+}
+
+function writeBytes(path: string, value: Buffer, label: string): void {
+  assertNoSymlinkPath(path, label);
+  ensureDirectory(dirname(path), `${label} parent`);
+  assertNoSymlinkPath(path, label);
+  writeFileSync(path, value);
 }
 
 function writeJson(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, 'utf-8');
+  writeText(path, `${JSON.stringify(value, null, 2)}\n`, 'protected acceptance output');
 }
 
 function writeSecretJson(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
+  assertNoSymlinkPath(path, 'protected machine-local output');
+  ensureDirectory(dirname(path), 'protected machine-local output parent');
+  assertNoSymlinkPath(path, 'protected machine-local output');
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf-8', mode: 0o600 });
 }
 
@@ -838,12 +874,13 @@ function operationHarness(vault: string, actor = 'fleet-acceptance'): { call(nam
 
 function addExternalRefs(vault: string, fixture: FleetFixture): void {
   const path = safePath(vault, `Projects/${fixture.project.slug}.md`);
+  assertNoSymlinkPath(path, 'Project registry');
   const content = readFileSync(path, 'utf-8');
   assert.equal(content.includes('external-projections:'), false, 'Project already owns external projections');
   const projections = fixture.externalRefs.map((ref) => JSON.stringify(`${ref.kind}:${ref.target}`)).join(', ');
   const updated = content.replace(/^last-verified:/m, `external-projections: [${projections}]\nlast-verified:`);
   assert.notEqual(updated, content, 'canonical Project registry has no last-verified field');
-  writeFileSync(path, updated, 'utf-8');
+  writeText(path, updated, 'Project registry');
 }
 
 function isWindowsCommandWrapper(command: string): boolean {
@@ -967,8 +1004,8 @@ async function prepareFixture(
   digest: string,
   testedCommit?: string,
 ): Promise<AcceptanceMarker> {
-  mkdirSync(vault, { recursive: true });
-  mkdirSync(deviceState, { recursive: true });
+  ensureDirectory(vault, 'local vault root');
+  ensureDirectory(deviceState, 'device-state root');
   for (const relativePath of [
     MARKER_FILE,
     `Projects/${fixture.project.slug}.md`,
@@ -983,7 +1020,7 @@ async function prepareFixture(
     assertNoSymlinkSegments(vault, `01-Projects/${fixture.project.slug}/issues/${fixture.parent.workItemId.split('/').at(-1)!}.md`);
     assertNoSymlinkSegments(vault, `01-Projects/${fixture.project.slug}/runs/${fixture.parent.workRunId.split('/').at(-1)!}.json`);
   }
-  const collision = protectedPaths(vault, deviceState, fixture).find((path) => existsSync(path));
+  const collision = protectedPaths(vault, deviceState, fixture).find((path) => lstatIfPresent(path));
   assert.equal(collision, undefined, `refusing to overwrite existing acceptance data: ${collision}`);
 
   const { call } = operationHarness(vault);
@@ -1391,19 +1428,18 @@ async function executeRemote(
 }
 
 function copySharedVault(source: string, destination: string, requireEmpty: boolean): void {
-  mkdirSync(destination, { recursive: true });
+  ensureDirectory(destination, 'remote vault root');
   const destinationEntries = readdirSync(destination).filter((entry) => entry !== '.vault-mind');
   if (requireEmpty) assert.deepEqual(destinationEntries, [], `refusing to overwrite non-empty remote vault: ${destination}`);
   const copy = (from: string, to: string): void => {
-    mkdirSync(to, { recursive: true });
+    ensureDirectory(to, 'shared acceptance directory');
     for (const entry of readdirSync(from, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.name === '.vault-mind') continue;
       const sourcePath = join(from, entry.name);
       const targetPath = join(to, entry.name);
       if (entry.isDirectory()) copy(sourcePath, targetPath);
       else if (entry.isFile()) {
-        mkdirSync(dirname(targetPath), { recursive: true });
-        writeFileSync(targetPath, readFileSync(sourcePath));
+        writeBytes(targetPath, readFileSync(sourcePath), 'shared acceptance output');
       } else {
         throw new Error(`refusing non-file fleet artifact: ${sourcePath}`);
       }
