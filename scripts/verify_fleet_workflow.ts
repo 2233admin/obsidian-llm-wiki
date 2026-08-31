@@ -97,6 +97,8 @@ function ensureVisualWorkspaceContractLink(): void {
 }
 
 function assertSharedPackageOutputsSafe(): void {
+  const repositoryStats = lstatSync(REPOSITORY_ROOT);
+  assert(!repositoryStats.isSymbolicLink(), `Fleet verifier refuses symlinked repository root: ${REPOSITORY_ROOT}`);
   for (const { output } of SHARED_PACKAGE_BUILDS) {
     const outputPath = resolve(output);
     const relativeOutput = relative(REPOSITORY_ROOT, outputPath);

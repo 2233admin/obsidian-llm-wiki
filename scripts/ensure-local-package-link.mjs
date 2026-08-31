@@ -1,5 +1,5 @@
 import { lstatSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, parse, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 function errorMessage(error) {
@@ -18,9 +18,30 @@ function canonicalPath(path, label) {
   }
 }
 
+function assertNoSymlinkAncestors(path, label) {
+  const absolutePath = resolve(path);
+  const { root } = parse(absolutePath);
+  let currentPath = root;
+  for (const segment of absolutePath.slice(root.length).split(sep)) {
+    if (!segment) continue;
+    currentPath = join(currentPath, segment);
+    let stats;
+    try {
+      stats = lstatSync(currentPath);
+    } catch (error) {
+      if (isMissingPathError(error)) break;
+      throw error;
+    }
+    if (stats.isSymbolicLink()) {
+      throw new Error(`Refusing symlinked ${label} path "${currentPath}".`);
+    }
+  }
+}
+
 function ensurePackageLink(packageRoot, scope, packageName, targetRoot, rejectRegularEntry) {
   const dependencyRoot = join(packageRoot, "node_modules", scope);
   const dependencyLink = join(dependencyRoot, packageName);
+  assertNoSymlinkAncestors(dependencyRoot, "local dependency");
   const expectedTarget = canonicalPath(resolve(targetRoot), "expected package root");
 
   let existingEntry;
@@ -69,6 +90,7 @@ export function ensureNodeModuleLink(packageRoot, packageName, targetRoot) {
   const localName = scope ? packageName.slice(scope.length + 1) : packageName;
   ensurePackageLink(packageRoot, scope, localName, targetRoot, false);
 }
+
 if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
   const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   ensureLocalPackageLink(
