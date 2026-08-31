@@ -3,7 +3,7 @@
 // dist/scripts/session-archiver.js
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 function parseArgs(argv) {
   const out = { dryRun: false, verbose: false };
@@ -229,14 +229,24 @@ var REDACTION_PATTERNS = [
   // Unix absolute paths under home
   new RegExp(`${REDACTION_SLASH}(?:home|Users)${REDACTION_SLASH}[^${REDACTION_SLASH}\\s'"<>|]+`, "g")
 ];
-function redact(value) {
+function redact(value, vaultPath) {
   if (!value)
     return value;
   let out = value;
   for (const pat of REDACTION_PATTERNS) {
     out = out.replace(pat, "<REDACTED>");
   }
+  if (vaultPath)
+    out = out.replace(configuredVaultPathPattern(vaultPath), "<REDACTED>");
   return out;
+}
+function configuredVaultPathPattern(vaultPath) {
+  const separator = `[${REDACTION_BACKSLASH_PATTERN}${REDACTION_SLASH}]`;
+  const escapedPath = escapeRegExp(resolve(vaultPath)).replaceAll(REDACTION_BACKSLASH_PATTERN, separator);
+  return new RegExp(`(?<![A-Za-z0-9_])${escapedPath}(?:${separator}[^\\s'"<>|]*)?(?=$|[\\s'"<>|])`, "g");
+}
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function projectSlug(raw) {
   const fallback = "inbox";
@@ -332,7 +342,7 @@ function archiveSession(vaultPath, session, state) {
   const sessionSlug = `${date}-${session.id.slice(0, 8)}`;
   const project = projectSlug(session.project);
   const relPath = `01-Projects/${project}/sessions/${sessionSlug}.md`;
-  const description = oneLine(redact(session.threadName) || redact(session.prompt) || `Session ${session.id.slice(0, 8)}`, 200);
+  const description = oneLine(redact(session.threadName, vaultPath) || redact(session.prompt, vaultPath) || `Session ${session.id.slice(0, 8)}`, 200);
   const content = renderIssueNote({
     slug: sessionSlug,
     description,
@@ -340,8 +350,8 @@ function archiveSession(vaultPath, session, state) {
     source: session.source,
     sessionId: session.id,
     timestamp: session.timestamp,
-    prompt: redact(session.prompt),
-    threadName: redact(session.threadName),
+    prompt: redact(session.prompt, vaultPath),
+    threadName: redact(session.threadName, vaultPath),
     project
   });
   writeVaultBytes(vaultPath, relPath, content);
