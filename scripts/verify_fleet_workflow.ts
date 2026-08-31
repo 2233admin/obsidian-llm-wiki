@@ -11,18 +11,96 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AdapterRegistry } from '../mcp-server/src/adapters/registry.ts';
 import type { Operation, OperationContext } from '../mcp-server/src/core/types.ts';
-import { createDefaultRecoveryRuntime, makeProjectHubOps } from '../mcp-server/src/project/project-hub.ts';
-import { createRecoveryPlanningService } from '../mcp-server/src/project-hub/recovery-planning-service.ts';
-import { makeProjectOps } from '../mcp-server/src/project/project.ts';
-import { makeWorkflowOps } from '../mcp-server/src/workflow/workflow.ts';
-import { fingerprintRecoveryValue } from '../mcp-server/src/project-hub/contract-support.ts';
+
+const MCP_SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../mcp-server');
+const PACKAGE_ROOT = resolve(MCP_SERVER_DIR, '../packages');
+const SHARED_PACKAGE_BUILDS = [
+  {
+    entrypoint: resolve(PACKAGE_ROOT, 'agent-wiki-contracts/dist/src/index.js'),
+    output: resolve(PACKAGE_ROOT, 'agent-wiki-contracts/dist'),
+    config: resolve(PACKAGE_ROOT, 'agent-wiki-contracts/tsconfig.build.json'),
+  },
+  {
+    entrypoint: resolve(PACKAGE_ROOT, 'settings-platform/dist/src/index.js'),
+    output: resolve(PACKAGE_ROOT, 'settings-platform/dist'),
+    config: resolve(PACKAGE_ROOT, 'settings-platform/tsconfig.build.json'),
+  },
+  {
+    entrypoint: resolve(PACKAGE_ROOT, 'agent-domain/dist/src/index.js'),
+    output: resolve(PACKAGE_ROOT, 'agent-domain/dist'),
+    config: resolve(PACKAGE_ROOT, 'agent-domain/tsconfig.build.json'),
+  },
+  {
+    entrypoint: resolve(PACKAGE_ROOT, 'visual-workspace/dist/src/index.js'),
+    output: resolve(PACKAGE_ROOT, 'visual-workspace/dist'),
+    config: resolve(PACKAGE_ROOT, 'visual-workspace/tsconfig.build.json'),
+  },
+  {
+    entrypoint: resolve(PACKAGE_ROOT, 'problem-intake/dist/src/index.js'),
+    output: resolve(PACKAGE_ROOT, 'problem-intake/dist'),
+    config: resolve(PACKAGE_ROOT, 'problem-intake/tsconfig.build.json'),
+  },
+] as const;
+const VISUAL_WORKSPACE_CONTRACT_LINK = resolve(
+  PACKAGE_ROOT,
+  'visual-workspace/node_modules/@obsidian-llm-wiki/agent-wiki-contracts',
+);
+
+function ensureVisualWorkspaceContractLink(): void {
+  if (existsSync(VISUAL_WORKSPACE_CONTRACT_LINK)) return;
+  mkdirSync(dirname(VISUAL_WORKSPACE_CONTRACT_LINK), { recursive: true });
+  symlinkSync(
+    resolve(PACKAGE_ROOT, 'agent-wiki-contracts'),
+    VISUAL_WORKSPACE_CONTRACT_LINK,
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+}
+
+function ensureSharedPackageBuild(): void {
+  ensureVisualWorkspaceContractLink();
+  const missingBuilds = SHARED_PACKAGE_BUILDS.filter(({ entrypoint }) => !existsSync(entrypoint));
+  if (missingBuilds.length === 0) return;
+
+  const tsc = resolve(MCP_SERVER_DIR, 'node_modules/typescript/bin/tsc');
+  assert(existsSync(tsc), `Fleet verifier requires MCP build dependencies; missing ${tsc}`);
+  const typeRoots = resolve(MCP_SERVER_DIR, 'node_modules/@types');
+  for (const { output, config } of missingBuilds) {
+    rmSync(output, { recursive: true, force: true });
+    execFileSync(process.execPath, [tsc, '-p', config, '--typeRoots', typeRoots], {
+      cwd: MCP_SERVER_DIR,
+      stdio: 'inherit',
+    });
+  }
+  assert(
+    SHARED_PACKAGE_BUILDS.every(({ entrypoint }) => existsSync(entrypoint)),
+    'Fleet verifier platform prerequisite did not produce every required shared package entrypoint',
+  );
+}
+
+ensureSharedPackageBuild();
+
+const [
+  { AdapterRegistry },
+  { createDefaultRecoveryRuntime, makeProjectHubOps },
+  { createRecoveryPlanningService },
+  { makeProjectOps },
+  { makeWorkflowOps },
+  { fingerprintRecoveryValue },
+] = await Promise.all([
+  import('../mcp-server/src/adapters/registry.ts'),
+  import('../mcp-server/src/project/project-hub.ts'),
+  import('../mcp-server/src/project-hub/recovery-planning-service.ts'),
+  import('../mcp-server/src/project/project.ts'),
+  import('../mcp-server/src/workflow/workflow.ts'),
+  import('../mcp-server/src/project-hub/contract-support.ts'),
+]);
 
 type Phase = 'prepare' | 'remote' | 'verify' | 'all';
 

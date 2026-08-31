@@ -116,8 +116,12 @@ def _exact_keys(value: dict[str, Any], expected: set[str], label: str) -> None:
 
 
 def _git_blob(repo: Path, commit: str, relative_path: str, label: str) -> bytes:
+    # `git show <sha>:<path>` can route the rev:path operand through Git for
+    # Windows path handling and fail with "Filename too long" in deep
+    # worktrees. `cat-file blob` reads the exact object directly and retains
+    # the full-SHA semantics required by the release gate.
     result = subprocess.run(
-        ["git", "show", f"{commit}:{relative_path}"],
+        ["git", "cat-file", "blob", f"{commit}:{relative_path}"],
         cwd=repo,
         check=False,
         capture_output=True,
@@ -413,7 +417,7 @@ def verify_evidence(
         raise RuntimeError("testedCommit is not an ancestor of the release commit")
     changed = {
         path.replace("\\", "/")
-        for path in _git(repo, "diff", "--name-only", f"{tested_commit}..{release_commit}").stdout.splitlines()
+        for path in _git(repo, "diff", "--name-only", tested_commit, release_commit).stdout.splitlines()
         if path.strip()
     }
     allowed = EVIDENCE_ONLY_PATHS | {relative_evidence}
