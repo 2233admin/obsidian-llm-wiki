@@ -19,6 +19,9 @@ function owners(overrides: Partial<RecoveryOpenOwners> = {}): RecoveryOpenOwners
     loadProjectMemory: async () => ({ revision: 2, fingerprint: fingerprintRecoveryValue({ memory: 2 }), freshness: 'current', reviewedDecisions: [{ decisionId: 'decision/one', text: 'Keep recovery read-only', citationTargets: ['decision:one'], reviewStatus: 'reviewed' }, { decisionId: 'decision/draft', text: 'Do not expose this', citationTargets: [], reviewStatus: 'draft' }] }),
     listSessions: async () => [{ sessionId: 'session/old', projectId: 'project/alpha', workItemId: 'project/alpha/issue/build', capturedAt: '2026-08-27T00:00:00.000Z', status: 'captured', citationTargets: ['session:old'] }],
     loadCapabilities: async () => [{ capability: 'repository.read', state: 'available', citationTargets: ['capability:read'] }],
+    loadSourceEvidence: async () => ({ revision: 1, fingerprint: fingerprintRecoveryValue('source-evidence'), citationTargets: ['source:read'] }),
+    loadAgentDomain: async () => ({ revision: 2, fingerprint: fingerprintRecoveryValue('agent-domain'), citationTargets: ['agent:read'] }),
+    loadSettings: async () => ({ revision: 3, fingerprint: fingerprintRecoveryValue('settings'), citationTargets: ['settings:read'] }),
     ...overrides,
   };
 }
@@ -36,6 +39,60 @@ test('open composes V1-equivalent work facts with Work Run context before Sessio
   assert.ok(response.nextRequests[0]?.openFlowFingerprint === response.flowFingerprint);
   assert.deepEqual(response.ownerLocks.map((lock) => lock.owner), ['project', 'work-os', 'workflow', 'project-memory', 'session-record', 'source-evidence', 'agent-domain', 'settings']);
   assert.doesNotMatch(JSON.stringify(response), /Do not expose|transcript|prompt|C:\\|must-never/u);
+});
+
+test('open keeps source evidence, Agent Domain, and Settings locks independent', async () => {
+  const response = await composeRecoveryOpenStage('project/alpha', owners(), '2026-08-28T02:00:00.000Z');
+  if (response.stage !== 'open') throw new Error('expected open response');
+  const locks = Object.fromEntries(response.ownerLocks.map((entry) => [entry.owner, entry]));
+  assert.deepEqual(
+    ['source-evidence', 'agent-domain', 'settings'].map((owner) => locks[owner]),
+    [
+      { owner: 'source-evidence', revision: 1, fingerprint: fingerprintRecoveryValue('source-evidence'), state: 'current' },
+      { owner: 'agent-domain', revision: 2, fingerprint: fingerprintRecoveryValue('agent-domain'), state: 'current' },
+      { owner: 'settings', revision: 3, fingerprint: fingerprintRecoveryValue('settings'), state: 'current' },
+    ],
+  );
+  assert.equal(new Set(['source-evidence', 'agent-domain', 'settings'].map((owner) => locks[owner]?.fingerprint)).size, 3);
+  assert.deepEqual(
+    response.payload.context?.citations.filter((citation) => ['agent:read', 'settings:read', 'source:read'].includes(citation)),
+    ['agent:read', 'settings:read', 'source:read'],
+  );
+});
+
+test('open bounds and sanitizes independent owner payloads before locking', async () => {
+  const canary = 'RAW_OWNER_PAYLOAD_CANARY';
+  const response = await composeRecoveryOpenStage('project/alpha', owners({
+    loadSourceEvidence: async () => ({
+      revision: `  source-revision  `,
+      fingerprint: null,
+      citationTargets: [
+        ...Array.from({ length: 80 }, (_, index) => `source:${index}`),
+        'C:\\private\\vault.md',
+      ],
+      extra: canary,
+    } as never),
+  }), '2026-08-28T02:00:00.000Z');
+  if (response.stage !== 'open') throw new Error('expected open response');
+  const sourceLock = response.ownerLocks.find((entry) => entry.owner === 'source-evidence');
+  assert.deepEqual(sourceLock, {
+    owner: 'source-evidence',
+    revision: 'source-revision',
+    fingerprint: sourceLock?.fingerprint,
+    state: 'current',
+  });
+  assert.equal(
+    sourceLock?.fingerprint,
+    fingerprintRecoveryValue({
+      owner: 'source-evidence',
+      revision: 'source-revision',
+      citationTargets: Array.from({ length: 80 }, (_, index) => `source:${index}`).sort((left, right) => left.localeCompare(right)).slice(0, 64),
+    }),
+  );
+  assert.match(sourceLock?.fingerprint ?? '', /^sha256:[a-f0-9]{64}$/u);
+  assert.ok((response.payload.context?.citations.length ?? 0) <= 64);
+  assert.doesNotMatch(JSON.stringify(response), new RegExp(canary, 'u'));
+  assert.doesNotMatch(JSON.stringify(response), /C:\\private/u);
 });
 
 test('open safely falls back to current Session metadata and never returns reviewed-out memory', async () => {

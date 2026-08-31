@@ -63,6 +63,9 @@ test('compiled direct Operation reaches planned with apply absent', async () => 
       loadProjectMemory: async () => ({}),
       listSessions: async () => [],
       loadCapabilities: async () => [{ capability: 'workflow.recovery.plan', state: 'available' as const }],
+      loadSourceEvidence: async () => ({ revision: null, fingerprint: fingerprintRecoveryValue('source-evidence'), citationTargets: [] }),
+      loadAgentDomain: async () => ({ revision: null, fingerprint: fingerprintRecoveryValue('agent-domain'), citationTargets: [] }),
+      loadSettings: async () => ({ revision: null, fingerprint: fingerprintRecoveryValue('settings'), citationTargets: [] }),
     };
     const dependencies = {
       openOwners,

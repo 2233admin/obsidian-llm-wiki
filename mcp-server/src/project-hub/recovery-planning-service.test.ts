@@ -22,6 +22,9 @@ test('planning service delegates the shared Plan composer without adding mutatio
       loadProjectMemory: async () => ({}),
       listSessions: async () => [],
       loadCapabilities: async () => [{ capability: 'workflow.recovery.plan', state: 'available' }],
+      loadSourceEvidence: async () => ({ revision: null, fingerprint: ('sha256:' + '1'.repeat(64)) as `sha256:${string}`, citationTargets: [] }),
+      loadAgentDomain: async () => ({ revision: null, fingerprint: ('sha256:' + '2'.repeat(64)) as `sha256:${string}`, citationTargets: [] }),
+      loadSettings: async () => ({ revision: null, fingerprint: ('sha256:' + '3'.repeat(64)) as `sha256:${string}`, citationTargets: [] }),
     },
   };
   const service = createRecoveryPlanningService(serviceDependencies);

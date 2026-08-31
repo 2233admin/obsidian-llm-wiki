@@ -62,12 +62,23 @@ export interface RecoveryCapabilityRead {
   fingerprint?: RecoveryFingerprint | null;
   citationTargets?: string[];
 }
+interface RecoveryOwnerPayloadRead {
+  revision: string | number | null;
+  fingerprint: RecoveryFingerprint | null;
+  citationTargets: string[];
+}
+export interface RecoverySourceEvidenceRead extends RecoveryOwnerPayloadRead {}
+export interface RecoveryAgentDomainRead extends RecoveryOwnerPayloadRead {}
+export interface RecoverySettingsRead extends RecoveryOwnerPayloadRead {}
 export interface RecoveryOpenOwners {
   workflow: WorkflowReadModel;
   loadWorkItems(projectId: string): RecoveryWorkItemRead[];
   loadProjectMemory(projectId: string): Promise<RecoveryMemoryRead>;
   listSessions(projectId: string): Promise<RecoverySessionRead[]>;
   loadCapabilities(projectId: string): Promise<RecoveryCapabilityRead[]>;
+  loadSourceEvidence(projectId: string): Promise<RecoverySourceEvidenceRead>;
+  loadAgentDomain(projectId: string): Promise<RecoveryAgentDomainRead>;
+  loadSettings(projectId: string): Promise<RecoverySettingsRead>;
 }
 
 const PROJECT_ID = /^project\/[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])$/u;
@@ -92,8 +103,23 @@ function refs(value: unknown): string[] {
 
 function revision(value: unknown): string | number | null {
   if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
-  if (typeof value === 'string' && value.trim() && !hasUnsafeRecoveryMaterial(value)) return value.trim();
+  if (typeof value === 'string') return text(value, 'revision', 256) || null;
   return null;
+}
+
+function normalizeOwnerPayload(value: unknown, label: string): RecoveryOwnerPayloadRead {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { revision: null, fingerprint: null, citationTargets: [] };
+  }
+  const raw = value as Record<string, unknown>;
+  const normalized = {
+    revision: revision(raw.revision),
+    citationTargets: refs(raw.citationTargets).slice(0, 64),
+  };
+  const fingerprint = typeof raw.fingerprint === 'string' && /^sha256:[a-f0-9]{64}$/u.test(raw.fingerprint)
+    ? raw.fingerprint as RecoveryFingerprint
+    : fingerprintRecoveryValue({ owner: label, ...normalized });
+  return { ...normalized, fingerprint };
 }
 
 function validTimestamp(value: unknown): string | null {
@@ -227,12 +253,18 @@ export async function composeRecoveryOpenStage(projectId: string, owners: Recove
   let rawMemory: RecoveryMemoryRead;
   let sessions: RecoverySessionRead[];
   let capabilities: RecoveryCapabilityRead[];
+  let sourceEvidence: RecoverySourceEvidenceRead;
+  let agentDomain: RecoveryAgentDomainRead;
+  let settings: RecoverySettingsRead;
   try {
-    [rawItems, rawMemory, sessions, capabilities] = await Promise.all([
+    [rawItems, rawMemory, sessions, capabilities, sourceEvidence, agentDomain, settings] = await Promise.all([
       Promise.resolve(owners.loadWorkItems(projectId)),
       owners.loadProjectMemory(projectId),
       owners.listSessions(projectId),
       owners.loadCapabilities(projectId),
+      owners.loadSourceEvidence(projectId),
+      owners.loadAgentDomain(projectId),
+      owners.loadSettings(projectId),
     ]);
   } catch {
     return unavailable(projectId, generatedAt, OWNER_ORDER.map((owner) => lock(owner, null, owner === 'project' || owner === 'work-os' ? 'unavailable' : 'current')), 'mandatory_owner_unavailable', 'Inspect the owning Project, Work-OS, Workflow, and capability sources before retrying recovery.', [diagnostic('project', 'owner_unavailable', 'error', 'A mandatory recovery owner could not be read.', 'Repair the owner and retry open.')], fingerprintRecoveryValue({ projectId }));
@@ -264,6 +296,9 @@ export async function composeRecoveryOpenStage(projectId: string, owners: Recove
   for (const code of Array.isArray(memory.diagnostics) ? memory.diagnostics : []) diagnostics.push(diagnostic('project-memory', text(code, 'memory diagnostic', 128) || 'memory_diagnostic', 'warning', 'Project Memory reported a bounded diagnostic.', 'Inspect the Project Memory owner.'));
   const groupsPayload = groups(items);
   const contextSource = selectedRun ? 'work-run' : selectedSession ? 'session-record' : 'none';
+  const sourceEvidencePayload = normalizeOwnerPayload(sourceEvidence, 'source-evidence');
+  const agentDomainPayload = normalizeOwnerPayload(agentDomain, 'agent-domain');
+  const settingsPayload = normalizeOwnerPayload(settings, 'settings');
   const stageText = text(item?.currentStage, 'current stage', 64);
   const currentStage = stageText ? { value: stageText, state: 'current', source: 'work-os', citationTargets: refs(item?.citationTargets) } : { value: null, state: 'unknown', source: null, citationTargets: refs(item?.citationTargets) };
   const suggestedQueries = [item?.label, ...(item?.blockedBy ?? [])].map((value) => text(value, 'suggested query', 2048)).filter(Boolean).slice(0, 3);
@@ -280,6 +315,9 @@ export async function composeRecoveryOpenStage(projectId: string, owners: Recove
       ...runCheckpoints.flatMap((checkpoint) => checkpoint.citationTargets),
       ...caps.citations,
       ...(memory.citationTargets ?? []),
+      ...sourceEvidencePayload.citationTargets,
+      ...agentDomainPayload.citationTargets,
+      ...settingsPayload.citationTargets,
     ]).slice(0, 64),
   };
   const allCitations = context.citations;
@@ -313,9 +351,9 @@ export async function composeRecoveryOpenStage(projectId: string, owners: Recove
     workflow: { runs: validRuns, checkpoints: allRunCheckpoints },
     'project-memory': { revision: revision(memory.revision), fingerprint: memory.fingerprint ?? fingerprintRecoveryValue(decisions), freshness: memory.freshness ?? 'unknown' },
     'session-record': sessions,
-    'source-evidence': null,
-    'agent-domain': caps.facts,
-    settings: caps.facts,
+    'source-evidence': sourceEvidencePayload,
+    'agent-domain': agentDomainPayload,
+    settings: settingsPayload,
   };
   const ownerLocks = OWNER_ORDER.map((owner) => lock(owner, ownerValues[owner], owner === 'project-memory' && memory.freshness === 'unavailable' ? 'unavailable' : owner === 'project-memory' && memory.freshness === 'stale' ? 'stale' : 'current'));
   const recoveryFingerprint = fingerprintRecoveryValue({ projectId, workItems: items, resumable: selectedRun ? { workRunId: selectedRun.workRunId, workItemId: selectedRun.workItemId, state: selectedRun.state } : null, capabilities: caps.facts });

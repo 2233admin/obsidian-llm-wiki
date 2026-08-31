@@ -9,7 +9,10 @@ function openOwners(overrides: Partial<RecoveryOpenOwners> = {}): RecoveryOpenOw
   return {
     workflow: { readRun: () => run, listRuns: () => [run], listCheckpoints: () => [], checkpointSetFingerprint: () => fingerprintRecoveryValue([]) },
     loadWorkItems: () => [{ entity: 'project/alpha/issue/build', label: 'Build', state: 'in-progress', blockedBy: [], citationTargets: ['issue:build'] }],
-    loadProjectMemory: async () => ({}), listSessions: async () => [], loadCapabilities: async () => [{ capability: 'workflow.recovery.plan', state: 'available' as const }], ...overrides,
+    loadProjectMemory: async () => ({}), listSessions: async () => [], loadCapabilities: async () => [{ capability: 'workflow.recovery.plan', state: 'available' as const }],
+    loadSourceEvidence: async () => ({ revision: null, fingerprint: fingerprintRecoveryValue('source-evidence'), citationTargets: [] }),
+    loadAgentDomain: async () => ({ revision: null, fingerprint: fingerprintRecoveryValue('agent-domain'), citationTargets: [] }),
+    loadSettings: async () => ({ revision: null, fingerprint: fingerprintRecoveryValue('settings'), citationTargets: [] }), ...overrides,
   };
 }
 const result = { itemId: 'project/alpha/issue/build', itemType: 'issue', label: 'Build', projectId: 'project/alpha', owner: 'work-os' as const, matchClass: 'exact', score: 1000, freshness: 'current', confidence: 'owner', provenance: 'work-os', citationTargets: ['issue:build'] };

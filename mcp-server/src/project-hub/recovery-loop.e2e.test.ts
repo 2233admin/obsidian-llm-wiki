@@ -174,6 +174,9 @@ function fixture(options: FixtureOptions = {}) {
       { capability: "workflow.recovery.plan", state: "available", citationTargets: ["capability:plan"] },
       { capability: "workflow.recovery.apply", state: "available", citationTargets: ["capability:apply"] },
     ],
+    loadSourceEvidence: async () => ({ revision: 2, fingerprint: fingerprintRecoveryValue("source-evidence-owner"), citationTargets: ["source:recovery"] }),
+    loadAgentDomain: async () => ({ revision: 3, fingerprint: fingerprintRecoveryValue("agent-domain-owner"), citationTargets: ["binding:builder"] }),
+    loadSettings: async () => ({ revision: 4, fingerprint: fingerprintRecoveryValue("settings-owner"), citationTargets: ["settings:recovery"] }),
   };
   const registry = new AdapterRegistry();
   const filesystem: VaultMindAdapter = { name: "filesystem", capabilities: ["search", "read"], isAvailable: true, async init() {}, async dispose() {} };
@@ -361,6 +364,16 @@ describe("Foundation Recovery Flow gate", () => {
       }) as any;
       assert.deepEqual(open.ownerLocks.map((lock: any) => lock.owner), coverage.ownerIds);
       assert.deepEqual(open.payload.capabilities.map((capability: any) => capability.capability), coverage.capabilityFacts);
+      const ownerLock = Object.fromEntries(open.ownerLocks.map((lock: { owner: string; revision: number | string | null; fingerprint: string | null; state: string }) => [lock.owner, lock])) as Record<string, { owner: string; revision: number | string | null; fingerprint: string | null; state: string }>;
+      assert.deepEqual(
+        ["source-evidence", "agent-domain", "settings"].map((owner) => ownerLock[owner]),
+        [
+          { owner: "source-evidence", revision: 2, fingerprint: fingerprintRecoveryValue("source-evidence-owner"), state: "current" },
+          { owner: "agent-domain", revision: 3, fingerprint: fingerprintRecoveryValue("agent-domain-owner"), state: "current" },
+          { owner: "settings", revision: 4, fingerprint: fingerprintRecoveryValue("settings-owner"), state: "current" },
+        ],
+      );
+      assert.equal(new Set(["source-evidence", "agent-domain", "settings"].map((owner) => ownerLock[owner]?.fingerprint)).size, 3);
       assert.equal(open.payload.context.checkpoints.length, 1);
       assert.deepEqual(
         [...new Set(searched.payload.results.map((result: any) => result.owner))],

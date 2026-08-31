@@ -58,6 +58,9 @@ function fixture() {
     loadProjectMemory: async () => ({ revision: 1, fingerprint: fingerprintRecoveryValue("memory"), freshness: "current", reviewedDecisions: [] }),
     listSessions: async () => [],
     loadCapabilities: async () => [{ capability: "workflow.recovery.plan", state: "available", citationTargets: ["capability:plan"] }],
+    loadSourceEvidence: async () => ({ revision: null, fingerprint: fingerprintRecoveryValue("source-evidence"), citationTargets: ["source:recovery"] }),
+    loadAgentDomain: async () => ({ revision: 1, fingerprint: fingerprintRecoveryValue("agent-domain"), citationTargets: ["binding:builder"] }),
+    loadSettings: async () => ({ revision: 1, fingerprint: fingerprintRecoveryValue("settings"), citationTargets: ["settings:recovery"] }),
   };
   const registry = new AdapterRegistry();
   const filesystem: VaultMindAdapter = { name: "filesystem", capabilities: ["search", "read"], isAvailable: true, async init() {}, async dispose() {} };

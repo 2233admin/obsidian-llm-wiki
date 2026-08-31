@@ -12,6 +12,9 @@ function deps(): RecoveryOpenOwners {
     workflow: { readRun: () => run, listRuns: () => [run], listCheckpoints: () => [], checkpointSetFingerprint: () => fingerprintRecoveryValue([]) },
     loadWorkItems: () => [{ entity: 'project/alpha/issue/build', label: 'Build recovery', state: 'in-progress', blockedBy: [], citationTargets: ['issue:build'] }],
     loadProjectMemory: async () => ({}), listSessions: async () => [], loadCapabilities: async () => [{ capability: 'workflow.recovery.plan', state: 'available' as const }],
+    loadSourceEvidence: async () => ({ revision: null, fingerprint: fingerprintRecoveryValue('source-evidence'), citationTargets: [] }),
+    loadAgentDomain: async () => ({ revision: null, fingerprint: fingerprintRecoveryValue('agent-domain'), citationTargets: [] }),
+    loadSettings: async () => ({ revision: null, fingerprint: fingerprintRecoveryValue('settings'), citationTargets: [] }),
   };
 }
 

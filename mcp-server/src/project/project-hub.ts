@@ -692,6 +692,69 @@ function projectReference(params: Record<string, unknown>): string {
   return reference;
 }
 
+function defaultRecoverySourceEvidence(vaultPath: string, projectId: string) {
+  const registry = readSourceRegistry(vaultPath);
+  const sources = Object.values(registry.sources)
+    .filter((source) => source.projectId === projectId)
+    .map((source) => ({
+      id: safeSearchText(source.id, 'source id', 512),
+      platform: safeSearchText(source.platform, 'source platform', 128),
+      sourceKind: safeSearchText(source.sourceKind, 'source kind', 128),
+      notePath: safeSearchText(source.notePath, 'source note path', 512),
+      tags: source.tags.map((tag) => safeSearchText(tag, 'source tag', 128)).filter(Boolean).slice(0, 32),
+    }))
+    .filter((source) => source.id && source.notePath)
+    .sort((left, right) => left.id.localeCompare(right.id))
+    .slice(0, 128);
+  const evidenceFiles = filesBelow(vaultPath, '00-Inbox/Evidence')
+    .filter((file) => file.path.endsWith('.md'))
+    .map((file) => ({ path: file.path, modifiedAt: file.modifiedAt }))
+    .slice(0, 128);
+  const value = { sources, evidenceFiles };
+  return {
+    revision: null,
+    fingerprint: fingerprintRecoveryValue(value),
+    citationTargets: sources.flatMap((source) => [source.notePath, `source:${source.id}`]).slice(0, 64),
+  };
+}
+
+async function defaultRecoveryAgentDomain(vaultPath: string, projectId: string) {
+  const service = new AgentDomainService({ stateRoot: join(vaultPath, '_llmwiki', 'agent-domain', 'v1') });
+  const bindings = await service.bindings.list({ projectId: projectId as AgentProjectId });
+  const value = bindings
+    .map((binding) => ({
+      bindingId: safeSearchText(binding.bindingId, 'binding id', 256),
+      revision: binding.revision,
+      profileId: safeSearchText(binding.profileId, 'profile id', 256),
+      profileRevision: binding.profileRevision,
+      role: safeSearchText(binding.role, 'binding role', 128),
+      enabled: binding.enabled,
+    }))
+    .sort((left, right) => left.bindingId.localeCompare(right.bindingId))
+    .slice(0, 128);
+  return {
+    revision: value.length ? Math.max(...value.map((binding) => binding.revision)) : null,
+    fingerprint: fingerprintRecoveryValue(value),
+    citationTargets: value.map((binding) => `agent-binding:${binding.bindingId}`).slice(0, 64),
+  };
+}
+
+async function defaultRecoverySettings(vaultPath: string, projectId: string) {
+  const service = createSettingsService({ vaultPath });
+  const resolved = await service.snapshotResolve({ ...service.defaultContext, workspaceProjectId: projectId });
+  const value = {
+    registryVersion: resolved.snapshot.registryVersion,
+    sourceRevisions: resolved.snapshot.sourceRevisions,
+    validationCodes: resolved.validation.issues.map((issue) => issue.code).sort(),
+    recoveryDiagnosticCodes: resolved.recoveryDiagnostics.map((issue) => issue.code).sort(),
+  };
+  return {
+    revision: resolved.snapshot.registryVersion,
+    fingerprint: fingerprintRecoveryValue(value),
+    citationTargets: [],
+  };
+}
+
 function defaultRecoveryOwners(
   vaultPath: string,
   registry: AdapterRegistry,
@@ -731,6 +794,9 @@ function defaultRecoveryOwners(
     }),
     // S04B owns the apply Operation; planning remains independently available.
     loadCapabilities: async () => [capabilityFact],
+    loadSourceEvidence: async (projectId) => defaultRecoverySourceEvidence(vaultPath, projectId),
+    loadAgentDomain: async (projectId) => defaultRecoveryAgentDomain(vaultPath, projectId),
+    loadSettings: async (projectId) => defaultRecoverySettings(vaultPath, projectId),
   };
 }
 

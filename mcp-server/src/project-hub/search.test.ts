@@ -19,6 +19,9 @@ function openOwners(): RecoveryOpenOwners {
     loadProjectMemory: async () => ({ revision: 2, fingerprint: digest({ memory: 2 }), freshness: 'current', reviewedDecisions: [] }),
     listSessions: async () => [],
     loadCapabilities: async () => [{ capability: 'workflow.recovery.plan', state: 'available' as const }],
+    loadSourceEvidence: async () => ({ revision: null, fingerprint: digest('source-evidence'), citationTargets: [] }),
+    loadAgentDomain: async () => ({ revision: null, fingerprint: digest('agent-domain'), citationTargets: [] }),
+    loadSettings: async () => ({ revision: null, fingerprint: digest('settings'), citationTargets: [] }),
   };
 }
 
