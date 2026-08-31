@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { describe, test } from 'bun:test';
+import { beforeAll, describe, test } from 'bun:test';
 import { assertArtifactOnlyCommitRange, assertPortableBaseHead, ensureSharedPackageBuild, runPythonCommand } from './verify_fleet_workflow';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -50,10 +50,45 @@ function assertSharedTokenFree(vault: string, token: string): void {
 }
 
 describe('fleet workflow acceptance harness safety', () => {
+
+  beforeAll(() => {
+    ensureSharedPackageBuild();
+  });
   test('--require-clean is exposed as an explicit final-SHA acceptance gate', () => {
     const result = invoke(['--help']);
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.match(result.stdout, /--require-clean\s+Reject tracked or untracked worktree changes before acceptance/);
+  });
+
+  test('--require-clean rejects before mutating shared build outputs', () => {
+    const entrypoint = join(ROOT, 'packages/problem-intake/dist/src/index.js');
+    const identity = join(ROOT, 'packages/problem-intake/dist/.fleet-build-identity');
+    const hadEntrypoint = existsSync(entrypoint);
+    const hadIdentity = existsSync(identity);
+    const originalEntrypoint = hadEntrypoint ? readFileSync(entrypoint) : undefined;
+    const originalIdentity = hadIdentity ? readFileSync(identity) : undefined;
+    const dirtyMarker = mkdtempSync(join(ROOT, 'fleet-require-clean-dirty-'));
+    writeFileSync(join(dirtyMarker, 'untracked.txt'), 'dirty\n');
+    const staleOutput = 'stale output must survive the clean gate';
+    try {
+      mkdirSync(dirname(entrypoint), { recursive: true });
+      mkdirSync(dirname(identity), { recursive: true });
+      writeFileSync(entrypoint, staleOutput);
+      writeFileSync(identity, 'stale build identity\n');
+
+      const result = invoke(['--require-clean', '--phase', 'prepare', '--json']);
+
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.match(result.stderr, /--require-clean rejected a dirty worktree/i);
+      assert.equal(readFileSync(entrypoint, 'utf8'), staleOutput);
+      assert.equal(readFileSync(identity, 'utf8'), 'stale build identity\n');
+    } finally {
+      if (hadEntrypoint) writeFileSync(entrypoint, originalEntrypoint!);
+      else rmSync(entrypoint, { force: true });
+      if (hadIdentity) writeFileSync(identity, originalIdentity!);
+      else rmSync(identity, { force: true });
+      rmSync(dirtyMarker, { recursive: true, force: true });
+    }
   });
 
   test('rebuilds shared outputs instead of accepting stale generated entrypoints', () => {

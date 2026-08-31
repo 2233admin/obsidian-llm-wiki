@@ -17,6 +17,15 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { AdapterRegistry as AdapterRegistryType } from '../mcp-server/src/adapters/registry.ts';
+import type {
+  createDefaultRecoveryRuntime as createDefaultRecoveryRuntimeType,
+  makeProjectHubOps as makeProjectHubOpsType,
+} from '../mcp-server/src/project/project-hub.ts';
+import type { createRecoveryPlanningService as createRecoveryPlanningServiceType } from '../mcp-server/src/project-hub/recovery-planning-service.ts';
+import type { makeProjectOps as makeProjectOpsType } from '../mcp-server/src/project/project.ts';
+import type { makeWorkflowOps as makeWorkflowOpsType } from '../mcp-server/src/workflow/workflow.ts';
+import type { fingerprintRecoveryValue as fingerprintRecoveryValueType } from '../mcp-server/src/project-hub/contract-support.ts';
 import type { Operation, OperationContext } from '../mcp-server/src/core/types.ts';
 
 const MCP_SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../mcp-server');
@@ -114,23 +123,49 @@ export function ensureSharedPackageBuild(): void {
   }
 }
 
-ensureSharedPackageBuild();
+interface FleetDependencies {
+  AdapterRegistry: typeof AdapterRegistryType;
+  createDefaultRecoveryRuntime: typeof createDefaultRecoveryRuntimeType;
+  makeProjectHubOps: typeof makeProjectHubOpsType;
+  createRecoveryPlanningService: typeof createRecoveryPlanningServiceType;
+  makeProjectOps: typeof makeProjectOpsType;
+  makeWorkflowOps: typeof makeWorkflowOpsType;
+  fingerprintRecoveryValue: typeof fingerprintRecoveryValueType;
+}
 
-const [
-  { AdapterRegistry },
-  { createDefaultRecoveryRuntime, makeProjectHubOps },
-  { createRecoveryPlanningService },
-  { makeProjectOps },
-  { makeWorkflowOps },
-  { fingerprintRecoveryValue },
-] = await Promise.all([
-  import('../mcp-server/src/adapters/registry.ts'),
-  import('../mcp-server/src/project/project-hub.ts'),
-  import('../mcp-server/src/project-hub/recovery-planning-service.ts'),
-  import('../mcp-server/src/project/project.ts'),
-  import('../mcp-server/src/workflow/workflow.ts'),
-  import('../mcp-server/src/project-hub/contract-support.ts'),
-]);
+let loadedFleetDependencies: FleetDependencies | undefined;
+
+function productDependencies(): FleetDependencies {
+  assert.ok(loadedFleetDependencies, 'Fleet verifier product dependencies were not initialized');
+  return loadedFleetDependencies;
+}
+
+async function loadFleetDependencies(): Promise<void> {
+  const [
+    { AdapterRegistry },
+    { createDefaultRecoveryRuntime, makeProjectHubOps },
+    { createRecoveryPlanningService },
+    { makeProjectOps },
+    { makeWorkflowOps },
+    { fingerprintRecoveryValue },
+  ] = await Promise.all([
+    import('../mcp-server/src/adapters/registry.ts'),
+    import('../mcp-server/src/project/project-hub.ts'),
+    import('../mcp-server/src/project-hub/recovery-planning-service.ts'),
+    import('../mcp-server/src/project/project.ts'),
+    import('../mcp-server/src/workflow/workflow.ts'),
+    import('../mcp-server/src/project-hub/contract-support.ts'),
+  ]);
+  loadedFleetDependencies = {
+    AdapterRegistry,
+    createDefaultRecoveryRuntime,
+    makeProjectHubOps,
+    createRecoveryPlanningService,
+    makeProjectOps,
+    makeWorkflowOps,
+    fingerprintRecoveryValue,
+  };
+}
 
 type Phase = 'prepare' | 'remote' | 'verify' | 'all';
 
@@ -163,7 +198,7 @@ interface FleetFixtureBase {
 
 function viewSubmission(projectId: string, workItemId: string, workRunId: string) {
   const material = { schemaVersion: 'work-run-output/v1' as const, projectId, workItemId, workRunId, outputClass: 'view' as const, payload: { artifactId: 'artifact/fleet-result' }, citations: ['fixture:fleet-workflow'], provenance: ['test:fleet-workflow'], producedAt: '2026-08-28T00:00:00.000Z' };
-  return { schemaVersion: 'work-run-output-submission/v1' as const, result: 'output' as const, output: { ...material, fingerprint: fingerprintRecoveryValue(material) }, quarantine: null };
+  return { schemaVersion: 'work-run-output-submission/v1' as const, result: 'output' as const, output: { ...material, fingerprint: productDependencies().fingerprintRecoveryValue(material) }, quarantine: null };
 }
 
 interface FleetFixtureV1 extends FleetFixtureBase {
@@ -763,6 +798,14 @@ function readMarker(
 
 function operationHarness(vault: string, actor = 'fleet-acceptance'): { call(name: string, params?: Record<string, unknown>): Promise<unknown> } {
   assert.match(actor, /^[A-Za-z0-9][A-Za-z0-9._-]*$/u, 'invalid authenticated actor identity');
+  const {
+    AdapterRegistry,
+    createDefaultRecoveryRuntime,
+    createRecoveryPlanningService,
+    makeProjectHubOps,
+    makeProjectOps,
+    makeWorkflowOps,
+  } = productDependencies();
   const registry = new AdapterRegistry();
   const recoveryRuntime = createDefaultRecoveryRuntime({ vaultPath: vault, registry, capabilityFact: { capability: 'workflow.recovery.plan', state: 'available' } });
   const recoveryPlanningService = createRecoveryPlanningService(recoveryRuntime.dependencies);
@@ -1497,6 +1540,8 @@ async function verifyFixture(
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   if (options.requireClean) assertCleanWorktree();
+  ensureSharedPackageBuild();
+  await loadFleetDependencies();
   const fixture = readFixture(options.fixturePath);
   const digest = sha256(readFileSync(options.fixturePath));
   const automaticVault = !options.vaultPath;
