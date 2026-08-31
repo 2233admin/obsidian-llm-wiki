@@ -91,10 +91,10 @@ Luna receives one reviewed Task at a time. It may alter internal implementation 
 
 ## Phase 10 — S08 Foundation acceptance
 
-- [ ] **T10.1 Sanitized V2 fixture and canary matrix (R11)** — A focused sanitized fixture and privacy canary test exists; the full every-owner/claim/output matrix remains open.
+- [x] **T10.1 Sanitized V2 fixture and canary matrix (R11)** — The focused fixture covers every owner, Work Run/checkpoint event, Binding cardinalities, reviewed/draft memory, repeated and alternate searches, capabilities, durable claim/output records, and privacy canaries. Independent source-evidence, agent-domain, and settings owner payload-lock contracts plus default-runtime failure, project-scope, and >128-record lock-fidelity regressions are covered by the S08 tests.
 - [x] **T10.2 Automate R1–R10** — The Foundation gate covers V1 absence, stateless read path, branch mixing rejection, refresh/restart, privacy, and parity; existing S04B–S06B suites cover apply/output crash and replay cases.
 - [x] **T10.3 Actual-surface timing** — Updated plugin QA rendered the Getting Started/remediation card; three actual Obsidian Project Hub → cited Plan runs measured 312 ms, 408 ms, and 547 ms.
-- [ ] **T10.4 Exact Foundation gate** — MCP/plugin/focused Python/OpenSpec gates pass, but the full root Python matrix has two failures and the default `py.cmd` wrapper fails Fleet lease acquisition. Follow-up `foundation-gate-follow-up-2026-08-29` blocks Foundation.
+- [ ] **T10.4 Exact Foundation gate** — The S08 branch focused MCP tests pass 85/85, TypeScript no-emit passes, and OpenSpec strict validation passes. Foundation remains blocked: full MCP `npm test` hits Bun 1.3.14 `node:test` nested `describe`/`test` incompatibility; plugin test/typecheck/build lack local TypeScript; Fleet lacks generated settings-platform dist; root Python full suite reports 14 release-evidence/security/rollback failures; actual Obsidian QA was not rerun on this branch.
 
 ## Phase 11 — closeout
 
