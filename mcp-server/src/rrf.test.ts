@@ -2,7 +2,7 @@
  * Unit tests for RRF fusion. Pure function, no I/O.
  */
 
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { fuseRRF, RRF_K, type RankedBundle } from "./rrf.js";
 import type { SearchResult } from "./adapters/interface.js";

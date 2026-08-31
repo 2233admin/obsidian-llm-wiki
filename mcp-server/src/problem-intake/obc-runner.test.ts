@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { describe, test } from 'node:test';
+import { describe, test } from 'bun:test';
 import {
   InMemoryProblemIntake,
 } from '../../../packages/problem-intake/dist/src/index.js';

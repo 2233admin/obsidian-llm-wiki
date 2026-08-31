@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { Operation, OperationContext } from '../core/types.js';
 import { makeIngestOps } from './ingest.js';

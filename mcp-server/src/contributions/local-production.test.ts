@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { describe, test } from 'node:test';
+import { describe, test } from 'bun:test';
 
 import { ContributionError } from './errors.js';
 import { sha256 } from './fingerprint.js';

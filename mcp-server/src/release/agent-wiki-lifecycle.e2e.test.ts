@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, test } from "node:test";
+import { describe, test } from "bun:test";
 
 import { FilesystemAdapter } from "../adapters/filesystem.js";
 import { CompileTrigger } from "../compile-trigger.js";

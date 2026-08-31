@@ -6,7 +6,7 @@
  * block the first query), and the single-flight lock that stops concurrent
  * first-queries from launching duplicate reindex passes.
  */
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

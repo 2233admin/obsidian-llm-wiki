@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createRecoveryPlanningService } from './recovery-planning-service.js';
 import type { RecoveryPlanDependencies } from './recovery-planning-service.js';

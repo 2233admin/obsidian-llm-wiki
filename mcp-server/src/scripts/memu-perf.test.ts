@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, describe, it } from "bun:test";
 
 import { parseArgs, renderMd, type Args } from "./memu-perf.js";
 

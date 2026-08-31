@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { describe, test } from 'node:test';
+import { describe, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 
 import type { SearchResult } from '../adapters/interface.js';

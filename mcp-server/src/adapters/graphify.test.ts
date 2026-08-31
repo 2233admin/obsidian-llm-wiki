@@ -4,7 +4,7 @@
  * Does not require graphify CLI installed -- tests use a fake node script
  * as the binary and a temp dir for graph.json fixtures.
  */
-import { describe, it } from "node:test";
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
