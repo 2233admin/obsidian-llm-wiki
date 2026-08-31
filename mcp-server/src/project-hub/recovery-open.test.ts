@@ -123,11 +123,69 @@ test('open truncates optional decisions/checkpoints under the explicit bounds', 
   assert.ok(response.omitted.items >= 16);
 });
 
+test('unavailable size fallback preserves normalized independent owner locks', async () => {
+  const base = owners();
+  const items = Array.from({ length: 180 }, (_, index) => ({
+    entity: `project/alpha/issue/item-${String(index).padStart(3, '0')}`,
+    label: `Recovery item ${index} ${'x'.repeat(480)}`,
+    state: 'in-progress',
+    blockedBy: [],
+    citationTargets: [`issue:${index}`],
+  }));
+  const response = await composeRecoveryOpenStage('project/alpha', { ...base, loadWorkItems: () => items }, '2026-08-28T02:00:00.000Z');
+  assert.equal(response.stage, 'unavailable');
+  assert.equal(response.payload.reason, 'mandatory_context_too_large');
+  const locks = Object.fromEntries(response.ownerLocks.map((entry) => [entry.owner, entry]));
+  assert.deepEqual(locks['source-evidence'], {
+    owner: 'source-evidence',
+    revision: 1,
+    fingerprint: fingerprintRecoveryValue('source-evidence'),
+    state: 'current',
+  });
+  assert.deepEqual(locks['agent-domain'], {
+    owner: 'agent-domain',
+    revision: 2,
+    fingerprint: fingerprintRecoveryValue('agent-domain'),
+    state: 'current',
+  });
+  assert.deepEqual(locks.settings, {
+    owner: 'settings',
+    revision: 3,
+    fingerprint: fingerprintRecoveryValue('settings'),
+    state: 'current',
+  });
+  assert.equal(locks.workflow?.state, 'current');
+});
+
 test('open returns unavailable when a mandatory owner cannot be read', async () => {
   const response = await composeRecoveryOpenStage('project/alpha', { ...owners(), loadWorkItems: () => { throw new Error('broken'); } }, '2026-08-28T02:00:00.000Z');
   assert.equal(response.stage, 'unavailable');
   assert.equal(response.payload.kind, 'unavailable');
   assert.equal(response.payload.reason, 'mandatory_owner_unavailable');
+});
+
+test('open preserves independent unavailable locks for each new owner reader', async () => {
+  const cases: Array<{
+    owner: 'source-evidence' | 'agent-domain' | 'settings';
+    override: Partial<RecoveryOpenOwners>;
+  }> = [
+    { owner: 'source-evidence', override: { loadSourceEvidence: async () => { throw new Error('private source failure'); } } },
+    { owner: 'agent-domain', override: { loadAgentDomain: async () => { throw new Error('private agent failure'); } } },
+    { owner: 'settings', override: { loadSettings: async () => { throw new Error('private settings failure'); } } },
+  ];
+
+  for (const { owner, override } of cases) {
+    const response = await composeRecoveryOpenStage('project/alpha', { ...owners(), ...override }, '2026-08-28T02:00:00.000Z');
+    assert.equal(response.stage, 'unavailable');
+    const locks = Object.fromEntries(response.ownerLocks.map((entry) => [entry.owner, entry]));
+    assert.equal(locks[owner]?.state, 'unavailable');
+    assert.equal(locks[owner]?.revision, null);
+    assert.equal(locks[owner]?.fingerprint, null);
+    assert.equal(response.diagnostics.some((item) => item.owner === owner && item.code === 'owner_unavailable'), true);
+    assert.equal(locks.workflow?.state, 'unavailable');
+    assert.equal(locks['work-os']?.state, 'current');
+    assert.doesNotMatch(JSON.stringify(response), /private .* failure/u);
+  }
 });
 
 test('open binds the selected Work Run to its exact Work Item and rejects unsafe session/memory records', async () => {

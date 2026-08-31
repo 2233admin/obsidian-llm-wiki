@@ -704,17 +704,20 @@ function defaultRecoverySourceEvidence(vaultPath: string, projectId: string) {
       tags: source.tags.map((tag) => safeSearchText(tag, 'source tag', 128)).filter(Boolean).slice(0, 32),
     }))
     .filter((source) => source.id && source.notePath)
-    .sort((left, right) => left.id.localeCompare(right.id))
-    .slice(0, 128);
+    .sort((left, right) => left.id.localeCompare(right.id));
+  const sourceIds = new Set(sources.map((source) => source.id));
   const evidenceFiles = filesBelow(vaultPath, '00-Inbox/Evidence')
     .filter((file) => file.path.endsWith('.md'))
-    .map((file) => ({ path: file.path, modifiedAt: file.modifiedAt }))
-    .slice(0, 128);
+    .filter((file) => sourceIds.has(frontmatterValue(readFileSync(join(vaultPath, file.path), 'utf-8'), 'source-id') ?? ''))
+    .map((file) => ({ path: file.path, modifiedAt: file.modifiedAt }));
   const value = { sources, evidenceFiles };
   return {
     revision: null,
     fingerprint: fingerprintRecoveryValue(value),
-    citationTargets: sources.flatMap((source) => [source.notePath, `source:${source.id}`]).slice(0, 64),
+    citationTargets: [
+      ...sources.flatMap((source) => [source.notePath, `source:${source.id}`]),
+      ...evidenceFiles.map((file) => file.path),
+    ].slice(0, 64),
   };
 }
 
@@ -730,10 +733,13 @@ async function defaultRecoveryAgentDomain(vaultPath: string, projectId: string) 
       role: safeSearchText(binding.role, 'binding role', 128),
       enabled: binding.enabled,
     }))
-    .sort((left, right) => left.bindingId.localeCompare(right.bindingId))
-    .slice(0, 128);
+    .sort((left, right) => left.bindingId.localeCompare(right.bindingId));
+  let maximumRevision: number | null = null;
+  for (const binding of value) {
+    maximumRevision = maximumRevision === null || binding.revision > maximumRevision ? binding.revision : maximumRevision;
+  }
   return {
-    revision: value.length ? Math.max(...value.map((binding) => binding.revision)) : null,
+    revision: maximumRevision,
     fingerprint: fingerprintRecoveryValue(value),
     citationTargets: value.map((binding) => `agent-binding:${binding.bindingId}`).slice(0, 64),
   };
@@ -974,7 +980,7 @@ function sourceEvidenceItems(vaultPath: string, projectId: string): ProjectSearc
       const content = readFileSync(full, 'utf8');
       if (!/^llmwiki-evidence:\s*true\s*$/mu.test(content)) continue;
       const sourceId = content.match(/^source-id:\s*["']?([^"'\r\n]+)["']?\s*$/mu)?.[1]?.trim();
-      if (!sourceId) throw new Error('Source evidence record is malformed');
+      if (!sourceId) continue;
       const source = sourceIds.get(sourceId);
       if (!source) continue;
       const body = content.replace(/^---[\s\S]*?---\s*/u, '').replace(/^# Evidence[^\n]*\n?/u, '').trim();

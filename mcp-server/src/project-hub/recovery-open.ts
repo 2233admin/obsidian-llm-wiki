@@ -192,6 +192,46 @@ function lock(owner: RecoveryOwner, value: unknown, state: RecoveryOwnerLock['st
   const fingerprint = typeof provided === 'string' && /^sha256:[a-f0-9]{64}$/u.test(provided) ? provided as RecoveryFingerprint : value ? fingerprintRecoveryValue(value) : null;
   return { owner, revision: revision(value && typeof value === 'object' ? (value as Record<string, unknown>).revision : null), fingerprint, state };
 }
+type OwnerLockValues = Record<RecoveryOwner, unknown>;
+
+function buildOwnerLocks(
+  values: OwnerLockValues,
+  unavailableOwners: ReadonlySet<RecoveryOwner> = new Set(),
+  staleOwners: ReadonlySet<RecoveryOwner> = new Set(),
+): RecoveryOwnerLock[] {
+  return OWNER_ORDER.map((owner) => lock(
+    owner,
+    values[owner],
+    unavailableOwners.has(owner) ? 'unavailable' : staleOwners.has(owner) ? 'stale' : 'current',
+  ));
+}
+
+interface SettledRead<T> {
+  ok: true;
+  value: T;
+}
+
+interface FailedRead {
+  ok: false;
+}
+
+async function settledRead<T>(read: () => T | Promise<T>): Promise<SettledRead<T> | FailedRead> {
+  try {
+    return { ok: true, value: await read() };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function ownerReadDiagnostics(owners: ReadonlySet<RecoveryOwner>): RecoveryFlowDiagnosticV2[] {
+  return [...owners].sort((left, right) => OWNER_ORDER.indexOf(left) - OWNER_ORDER.indexOf(right)).map((owner) => diagnostic(
+    owner,
+    'owner_unavailable',
+    'error',
+    `The ${owner} recovery owner could not be read.`,
+    `Repair the ${owner} owner and retry open.`,
+  ));
+}
 
 function contextDecision(raw: RecoveryDecisionRead): { decisionId: string; text: string; citationTargets: string[] } | null {
   if (raw.reviewStatus !== 'reviewed') return null;
@@ -249,57 +289,112 @@ function unavailable(projectId: string, generatedAt: string, locks: RecoveryOwne
 export async function composeRecoveryOpenStage(projectId: string, owners: RecoveryOpenOwners, generatedAt: string): Promise<RecoveryFlowResponseV2 & { stage: 'open' | 'unavailable' }> {
   if (!PROJECT_ID.test(projectId)) throw new Error('Recovery open projectId must be canonical');
   if (!ISO.test(generatedAt) || !Number.isFinite(Date.parse(generatedAt))) throw new Error('Recovery open generatedAt must be an ISO timestamp');
-  let rawItems: RecoveryWorkItemRead[];
-  let rawMemory: RecoveryMemoryRead;
-  let sessions: RecoverySessionRead[];
-  let capabilities: RecoveryCapabilityRead[];
-  let sourceEvidence: RecoverySourceEvidenceRead;
-  let agentDomain: RecoveryAgentDomainRead;
-  let settings: RecoverySettingsRead;
-  try {
-    [rawItems, rawMemory, sessions, capabilities, sourceEvidence, agentDomain, settings] = await Promise.all([
-      Promise.resolve(owners.loadWorkItems(projectId)),
-      owners.loadProjectMemory(projectId),
-      owners.listSessions(projectId),
-      owners.loadCapabilities(projectId),
-      owners.loadSourceEvidence(projectId),
-      owners.loadAgentDomain(projectId),
-      owners.loadSettings(projectId),
-    ]);
-  } catch {
-    return unavailable(projectId, generatedAt, OWNER_ORDER.map((owner) => lock(owner, null, owner === 'project' || owner === 'work-os' ? 'unavailable' : 'current')), 'mandatory_owner_unavailable', 'Inspect the owning Project, Work-OS, Workflow, and capability sources before retrying recovery.', [diagnostic('project', 'owner_unavailable', 'error', 'A mandatory recovery owner could not be read.', 'Repair the owner and retry open.')], fingerprintRecoveryValue({ projectId }));
+  const [
+    workItemsRead,
+    memoryRead,
+    sessionsRead,
+    capabilitiesRead,
+    sourceEvidenceRead,
+    agentDomainRead,
+    settingsRead,
+  ] = await Promise.all([
+    settledRead(() => owners.loadWorkItems(projectId)),
+    settledRead(() => owners.loadProjectMemory(projectId)),
+    settledRead(() => owners.listSessions(projectId)),
+    settledRead(() => owners.loadCapabilities(projectId)),
+    settledRead(() => owners.loadSourceEvidence(projectId)),
+    settledRead(() => owners.loadAgentDomain(projectId)),
+    settledRead(() => owners.loadSettings(projectId)),
+  ]);
+  const rawItems = workItemsRead.ok && Array.isArray(workItemsRead.value) ? workItemsRead.value : [];
+  const items = normalizeItems(projectId, rawItems);
+  const memory = memoryRead.ok && memoryRead.value && typeof memoryRead.value === 'object' && !Array.isArray(memoryRead.value)
+    ? memoryRead.value
+    : {};
+  const sessions = sessionsRead.ok && Array.isArray(sessionsRead.value) ? sessionsRead.value : [];
+  const capabilities = capabilitiesRead.ok && Array.isArray(capabilitiesRead.value) ? capabilitiesRead.value : [];
+  const sourceEvidencePayload = normalizeOwnerPayload(sourceEvidenceRead.ok ? sourceEvidenceRead.value : null, 'source-evidence');
+  const agentDomainPayload = normalizeOwnerPayload(agentDomainRead.ok ? agentDomainRead.value : null, 'agent-domain');
+  const settingsPayload = normalizeOwnerPayload(settingsRead.ok ? settingsRead.value : null, 'settings');
+  const initialValues: OwnerLockValues = {
+    project: { projectId },
+    'work-os': workItemsRead.ok ? items : null,
+    workflow: null,
+    'project-memory': memoryRead.ok ? memory : null,
+    'session-record': sessionsRead.ok ? sessions : null,
+    'source-evidence': sourceEvidenceRead.ok ? sourceEvidencePayload : null,
+    'agent-domain': agentDomainRead.ok && capabilitiesRead.ok ? agentDomainPayload : null,
+    settings: settingsRead.ok ? settingsPayload : null,
+  };
+  const initiallyUnavailable = new Set<RecoveryOwner>([
+    ...(!workItemsRead.ok ? ['work-os' as const] : []),
+    ...(!memoryRead.ok ? ['project-memory' as const] : []),
+    ...(!sessionsRead.ok ? ['session-record' as const] : []),
+    // Capability discovery is an Agent Domain dependency in the recovery contract.
+    ...(!capabilitiesRead.ok ? ['agent-domain' as const] : []),
+    ...(!sourceEvidenceRead.ok ? ['source-evidence' as const] : []),
+    ...(!agentDomainRead.ok ? ['agent-domain' as const] : []),
+    ...(!settingsRead.ok ? ['settings' as const] : []),
+    // Workflow has not been read yet; it must never be represented as current.
+    'workflow' as const,
+  ]);
+  const failedOwners = new Set<RecoveryOwner>([...initiallyUnavailable].filter((owner) => owner !== 'workflow'));
+  if (failedOwners.size > 0) {
+    return unavailable(
+      projectId,
+      generatedAt,
+      buildOwnerLocks(initialValues, initiallyUnavailable),
+      'mandatory_owner_unavailable',
+      'Repair each unavailable recovery owner and retry open.',
+      ownerReadDiagnostics(failedOwners),
+      fingerprintRecoveryValue({ projectId, unavailableOwners: [...failedOwners].sort() }),
+    );
   }
-  const rawItemList = Array.isArray(rawItems) ? rawItems : [];
-  const items = normalizeItems(projectId, rawItemList);
   let runs: WorkflowRunRead[] = [];
-  try { runs = owners.workflow.listRuns(projectId); } catch {
-    return unavailable(projectId, generatedAt, OWNER_ORDER.map((owner) => lock(owner, null, owner === 'workflow' ? 'unavailable' : 'current')), 'mandatory_owner_unavailable', 'Inspect the owning Workflow source before retrying recovery.', [diagnostic('workflow', 'owner_unavailable', 'error', 'The Workflow owner could not be read.', 'Repair Workflow and retry open.')], fingerprintRecoveryValue({ projectId }));
+  const workflowRead = await settledRead(() => owners.workflow.listRuns(projectId));
+  if (!workflowRead.ok) {
+    const unavailableOwners = new Set<RecoveryOwner>(['workflow']);
+    return unavailable(
+      projectId,
+      generatedAt,
+      buildOwnerLocks(initialValues, unavailableOwners),
+      'mandatory_owner_unavailable',
+      'Repair the workflow owner and retry open.',
+      ownerReadDiagnostics(unavailableOwners),
+      fingerprintRecoveryValue({ projectId, unavailableOwners: ['workflow'] }),
+    );
   }
+  runs = Array.isArray(workflowRead.value) ? workflowRead.value : [];
   const selectedRun = chooseRun(projectId, items, runs, generatedAt);
   const item = selectedRun ? items.find((entry) => entry.entity === selectedRun.workItemId) ?? null : chooseWorkItem(items);
-  const selectedSession = selectedRun ? null : chooseSession(projectId, item, sessions ?? []);
+  const selectedSession = selectedRun ? null : chooseSession(projectId, item, sessions);
+  let workflowReadFailed = false;
   let runCheckpoints: WorkflowCheckpointRead[] = [];
-  try { runCheckpoints = selectedRun ? owners.workflow.listCheckpoints(projectId, selectedRun.workRunId) : []; } catch { runCheckpoints = []; }
+  try { runCheckpoints = selectedRun ? owners.workflow.listCheckpoints(projectId, selectedRun.workRunId) : []; } catch { workflowReadFailed = true; }
   const validRuns = runs.filter((run) => !run.malformed && run.projectId === projectId);
   const allRunCheckpoints = validRuns.flatMap((run) => {
-    try { return owners.workflow.listCheckpoints(projectId, run.workRunId); } catch { return []; }
+    try { return owners.workflow.listCheckpoints(projectId, run.workRunId); } catch { workflowReadFailed = true; return []; }
   });
-  const memory = rawMemory && typeof rawMemory === 'object' && !Array.isArray(rawMemory) ? rawMemory : {};
   const rawDecisions = Array.isArray(memory.reviewedDecisions) ? memory.reviewedDecisions : Array.isArray(memory.decisions) ? memory.decisions : Array.isArray(memory.claims) ? memory.claims : Array.isArray(memory.sections?.currentState?.claims) ? memory.sections.currentState.claims : [];
   const decisions = rawDecisions.filter((value): value is RecoveryDecisionRead => Boolean(value && typeof value === 'object' && !Array.isArray(value))).map(contextDecision).filter((value): value is NonNullable<typeof value> => value !== null).sort((left, right) => left.decisionId.localeCompare(right.decisionId));
-  const caps = capabilityFacts(Array.isArray(capabilities) ? capabilities : []);
+  const caps = capabilityFacts(capabilities);
   const diagnostics: RecoveryFlowDiagnosticV2[] = [];
+  if (workflowReadFailed) diagnostics.push(diagnostic('workflow', 'checkpoint_unavailable', 'warning', 'One or more Workflow checkpoints could not be read.', 'Repair Workflow and retry open.'));
   if (items.length === 0) diagnostics.push(diagnostic('work-os', 'work_items_unavailable', 'error', 'No safe current Work Item is available for this Project.', 'Repair the Work-OS owner before opening recovery.'));
-  if (rawItemList.length > items.length) diagnostics.push(diagnostic('work-os', 'unsafe_work_items_omitted', 'warning', 'One or more Work-OS items were omitted because their identity or content was unsafe.', 'Repair the Work-OS item and retry open.'));
+  if (rawItems.length > items.length) diagnostics.push(diagnostic('work-os', 'unsafe_work_items_omitted', 'warning', 'One or more Work-OS items were omitted because their identity or content was unsafe.', 'Repair the Work-OS item and retry open.'));
   if (rawDecisions.length > decisions.length) diagnostics.push(diagnostic('project-memory', 'unsafe_memory_context_omitted', 'warning', 'One or more Project Memory decisions were omitted because their content was unsafe or unreviewed.', 'Review the Project Memory owner before relying on it.'));
-  if (memory.freshness === 'unavailable') diagnostics.push(diagnostic('project-memory', 'memory_unavailable', 'warning', 'Project Memory is unavailable; reviewed decisions were omitted.', 'Repair or review Project Memory before relying on remembered decisions.'));
+  if (memory.freshness === 'unavailable') diagnostics.push(diagnostic('project-memory', 'memory_unavailable', 'warning', 'Project Memory is unavailable; reviewed decisions were omitted.', 'Repair or review Project Memory before relying on it.'));
   for (const code of Array.isArray(memory.diagnostics) ? memory.diagnostics : []) diagnostics.push(diagnostic('project-memory', text(code, 'memory diagnostic', 128) || 'memory_diagnostic', 'warning', 'Project Memory reported a bounded diagnostic.', 'Inspect the Project Memory owner.'));
+  const ownerValues: OwnerLockValues = {
+    ...initialValues,
+    workflow: { runs: validRuns, checkpoints: allRunCheckpoints },
+  };
+  const unavailableOwners = new Set<RecoveryOwner>(workflowReadFailed ? ['workflow'] : []);
+  const staleOwners = new Set<RecoveryOwner>(memory.freshness === 'stale' ? ['project-memory'] : []);
+  const ownerLocks = buildOwnerLocks(ownerValues, unavailableOwners, staleOwners);
+  const stageText = text(item?.currentStage, 'current stage', 64);
   const groupsPayload = groups(items);
   const contextSource = selectedRun ? 'work-run' : selectedSession ? 'session-record' : 'none';
-  const sourceEvidencePayload = normalizeOwnerPayload(sourceEvidence, 'source-evidence');
-  const agentDomainPayload = normalizeOwnerPayload(agentDomain, 'agent-domain');
-  const settingsPayload = normalizeOwnerPayload(settings, 'settings');
-  const stageText = text(item?.currentStage, 'current stage', 64);
   const currentStage = stageText ? { value: stageText, state: 'current', source: 'work-os', citationTargets: refs(item?.citationTargets) } : { value: null, state: 'unknown', source: null, citationTargets: refs(item?.citationTargets) };
   const suggestedQueries = [item?.label, ...(item?.blockedBy ?? [])].map((value) => text(value, 'suggested query', 2048)).filter(Boolean).slice(0, 3);
   const context = {
@@ -327,7 +422,7 @@ export async function composeRecoveryOpenStage(projectId: string, owners: Recove
   };
   const mandatoryPayload: RecoveryOpenPayloadV2 = { ...payload, citations: [], context: { ...context, decisions: [], checkpoints: [], citations: [] } };
   if (utf8JsonBytes({ payload: mandatoryPayload, diagnostics, omitted: { items: 0, citations: 0, diagnostics: 0, bytes: 0 } }) > 64 * 1024) {
-    return unavailable(projectId, generatedAt, OWNER_ORDER.map((owner) => lock(owner, owner === 'work-os' ? items : owner === 'workflow' ? selectedRun : caps.facts)), 'mandatory_context_too_large', 'Reduce mandatory Work-OS labels or repair the owner data before retrying recovery.', [diagnostic('work-os', 'mandatory_context_too_large', 'error', 'Mandatory Project recovery facts exceed the context byte bound.', 'Reduce the owning Work-OS payload and retry open.')], fingerprintRecoveryValue({ projectId, items: items.map((entry) => entry.entity) }));
+    return unavailable(projectId, generatedAt, ownerLocks, 'mandatory_context_too_large', 'Reduce mandatory Work-OS labels or repair the owner data before retrying recovery.', [diagnostic('work-os', 'mandatory_context_too_large', 'error', 'Mandatory Project recovery facts exceed the context byte bound.', 'Reduce the owning Work-OS payload and retry open.')], fingerprintRecoveryValue({ projectId, items: items.map((entry) => entry.entity) }));
   }
   const groupCount = Object.values(groupsPayload ?? {}).reduce((total, group) => total + group.length, 0);
   let omittedItems = Math.max(0, items.length - groupCount) + Math.max(0, decisions.length - context.decisions.length) + Math.max(0, runCheckpoints.length - context.checkpoints.length);
@@ -342,20 +437,9 @@ export async function composeRecoveryOpenStage(projectId: string, owners: Recove
     else if (context.citations.length > 0) { context.citations.pop(); payload.citations = context.citations; omittedCitations += 1; }
     else if (context.prerequisites.length > 0) { context.prerequisites.pop(); omittedItems += 1; }
     else if (diagnostics.length > 0) { diagnostics.pop(); omittedDiagnostics += 1; }
-    else return unavailable(projectId, generatedAt, OWNER_ORDER.map((owner) => lock(owner, null, 'unavailable')), 'mandatory_context_too_large', 'Reduce the recovery owner payload before retrying open.', [diagnostic('project', 'context_too_large', 'error', 'Recovery context cannot be safely bounded.', 'Reduce owner data and retry open.')], fingerprintRecoveryValue({ projectId }));
+    else return unavailable(projectId, generatedAt, ownerLocks, 'mandatory_context_too_large', 'Reduce the recovery owner payload before retrying open.', [diagnostic('project', 'context_too_large', 'error', 'Recovery context cannot be safely bounded.', 'Reduce owner data and retry open.')], fingerprintRecoveryValue({ projectId }));
     omittedBytes += Math.max(0, before - utf8JsonBytes({ payload, diagnostics, omitted: omitted() }));
   }
-  const ownerValues: Record<RecoveryOwner, unknown> = {
-    project: { projectId },
-    'work-os': items,
-    workflow: { runs: validRuns, checkpoints: allRunCheckpoints },
-    'project-memory': { revision: revision(memory.revision), fingerprint: memory.fingerprint ?? fingerprintRecoveryValue(decisions), freshness: memory.freshness ?? 'unknown' },
-    'session-record': sessions,
-    'source-evidence': sourceEvidencePayload,
-    'agent-domain': agentDomainPayload,
-    settings: settingsPayload,
-  };
-  const ownerLocks = OWNER_ORDER.map((owner) => lock(owner, ownerValues[owner], owner === 'project-memory' && memory.freshness === 'unavailable' ? 'unavailable' : owner === 'project-memory' && memory.freshness === 'stale' ? 'stale' : 'current'));
   const recoveryFingerprint = fingerprintRecoveryValue({ projectId, workItems: items, resumable: selectedRun ? { workRunId: selectedRun.workRunId, workItemId: selectedRun.workItemId, state: selectedRun.state } : null, capabilities: caps.facts });
   const response = openResponse(projectId, generatedAt, payload, ownerLocks, recoveryFingerprint, diagnostics.slice(0, 32), omitted()) as RecoveryFlowResponseV2 & { stage: 'open' | 'unavailable' };
   // Keep the call-site proof explicit: derived search requests must agree with the hashed open response.
