@@ -18,7 +18,7 @@ function canonicalPath(path, label) {
   }
 }
 
-export function ensureLocalPackageLink(packageRoot, scope, packageName, targetRoot) {
+function ensurePackageLink(packageRoot, scope, packageName, targetRoot, rejectRegularEntry) {
   const dependencyRoot = join(packageRoot, "node_modules", scope);
   const dependencyLink = join(dependencyRoot, packageName);
   const expectedTarget = canonicalPath(resolve(targetRoot), "expected package root");
@@ -32,10 +32,13 @@ export function ensureLocalPackageLink(packageRoot, scope, packageName, targetRo
 
   if (existingEntry) {
     if (!existingEntry.isSymbolicLink()) {
-      throw new Error(
-        `Refusing to replace non-link local dependency entry "${dependencyLink}"; `
-        + `expected a symlink/junction to "${expectedTarget}".`,
-      );
+      if (rejectRegularEntry) {
+        throw new Error(
+          `Refusing to replace non-link local dependency entry "${dependencyLink}"; `
+          + `expected a symlink/junction to "${expectedTarget}".`,
+        );
+      }
+      return;
     }
 
     let currentTarget;
@@ -57,6 +60,15 @@ export function ensureLocalPackageLink(packageRoot, scope, packageName, targetRo
   );
 }
 
+export function ensureLocalPackageLink(packageRoot, scope, packageName, targetRoot) {
+  ensurePackageLink(packageRoot, scope, packageName, targetRoot, true);
+}
+
+export function ensureNodeModuleLink(packageRoot, packageName, targetRoot) {
+  const scope = packageName.startsWith("@") ? packageName.split("/", 1)[0] : "";
+  const localName = scope ? packageName.slice(scope.length + 1) : packageName;
+  ensurePackageLink(packageRoot, scope, localName, targetRoot, false);
+}
 if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
   const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   ensureLocalPackageLink(
