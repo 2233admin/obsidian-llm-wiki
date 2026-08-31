@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -19,6 +19,29 @@ function makeVault(): string {
   return dir;
 }
 
+function canCreateVaultJunction(): boolean {
+  const root = join(tmpdir(), `vault-junction-probe-${randomUUID()}`);
+  const target = join(root, 'target');
+  const junction = join(root, 'escape');
+  mkdirSync(target, { recursive: true });
+  let created = false;
+  try {
+    symlinkSync(target, junction, process.platform === 'win32' ? 'junction' : 'dir');
+    created = true;
+    return true;
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+    return false;
+  } finally {
+    if (created) unlinkSync(junction);
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// Bun treats a one-argument test callback as callback-style async work, so
+// these tests must stay zero-arity or the runner waits for a nonexistent done signal.
+const junctionTest = canCreateVaultJunction() ? test : test.skip;
+
 afterAll(() => {
   for (const dir of tempDirs) {
     rmSync(dir, { recursive: true, force: true });
@@ -26,41 +49,35 @@ afterAll(() => {
 });
 
 describe('FsTransport symlink traversal guard', () => {
-  function makeEscapingVault(t: import('node:test').TestContext): FsTransport {
+  function makeEscapingVault(): FsTransport {
     const vault = makeVault();
     const outside = join(tmpdir(), `vault-outside-${randomUUID()}`);
     mkdirSync(outside, { recursive: true });
     writeFileSync(join(outside, 'secret.txt'), 'outside secret\n', 'utf8');
     writeFileSync(join(outside, 'secret.md'), 'outside markdown secret\n', 'utf8');
     tempDirs.push(outside);
-    try {
-      symlinkSync(outside, join(vault, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
-    } catch (err: unknown) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'EPERM') t.skip('symlink/junction creation requires elevated permissions on this platform');
-      throw err;
-    }
+    symlinkSync(outside, join(vault, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
     return new FsTransport(vault);
   }
 
-  test('read through vault junction is blocked', (t) => {
-    const transport = makeEscapingVault(t);
+  junctionTest('read through vault junction is blocked', () => {
+    const transport = makeEscapingVault();
     assert.throws(
       () => transport.dispatch('vault.read', { path: 'escape/secret.txt' }),
       (err: unknown) => typeof err === 'object' && err !== null && 'message' in err && err.message === 'path traversal blocked',
     );
   });
 
-  test('list through vault junction is blocked', (t) => {
-    const transport = makeEscapingVault(t);
+  junctionTest('list through vault junction is blocked', () => {
+    const transport = makeEscapingVault();
     assert.throws(
       () => transport.dispatch('vault.list', { path: 'escape' }),
       (err: unknown) => typeof err === 'object' && err !== null && 'message' in err && err.message === 'path traversal blocked',
     );
   });
 
-  test('search does not traverse vault junctions', (t) => {
-    const transport = makeEscapingVault(t);
+  junctionTest('search does not traverse vault junctions', () => {
+    const transport = makeEscapingVault();
     const result = transport.dispatch('vault.search', { query: 'outside markdown secret', maxResults: 10 }) as {
       results: Array<{ path: string; matches: Array<{ line: number; text: string }> }>;
       totalMatches: number;
