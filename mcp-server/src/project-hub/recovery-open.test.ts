@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { composeRecoveryOpenStage, type RecoveryOpenOwners } from './recovery-open.js';
 import { fingerprintRecoveryValue } from './contract-support.js';

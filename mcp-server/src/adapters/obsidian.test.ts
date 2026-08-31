@@ -12,7 +12,7 @@
  *   - dispose cleans up
  */
 
-import { test, describe, before, after, beforeEach, afterEach } from "node:test";
+import { test, describe, beforeAll, afterAll, beforeEach, afterEach } from "bun:test";
 import assert from "node:assert/strict";
 import { WebSocketServer, WebSocket } from "ws";
 import { writeFileSync, unlinkSync, existsSync } from "node:fs";
@@ -165,7 +165,7 @@ describe("ObsidianAdapter -- mock WS server", () => {
   let adapter: ObsidianAdapter;
   let PORT = 0;
 
-  before(async () => {
+  beforeAll(async () => {
     wss = createMockServer(0);
     await new Promise<void>((res, rej) => {
       wss.once("listening", res);
@@ -174,7 +174,7 @@ describe("ObsidianAdapter -- mock WS server", () => {
     PORT = (wss.address() as AddressInfo).port;
   });
 
-  after(async () => {
+  afterAll(async () => {
     cleanPortFile();
     await Promise.all([...wss.clients].map((c) =>
       new Promise<void>((res) => {
@@ -238,43 +238,68 @@ describe("ObsidianAdapter -- mock WS server", () => {
     assert.equal(g.edges.length, 1);
   });
 
-  test("onFileChange dispatches vault:create event", (_, done) => {
-    const { dispose } = adapter.onFileChange((e) => {
-      assert.equal(e.type, "create");
-      assert.equal(e.path, "notes/new.md");
-      dispose();
-      done();
-    });
+  test("onFileChange dispatches vault:create event", async () => {
+    await new Promise<void>((resolve, reject) => {
+      const { dispose } = adapter.onFileChange((e) => {
+        try {
+          assert.equal(e.type, "create");
+          assert.equal(e.path, "notes/new.md");
+          dispose();
+          resolve();
+        } catch (error) {
+          dispose();
+          reject(error);
+        }
+      });
 
-    // Simulate server pushing a notification
-    const client = [...(wss.clients as Set<WebSocket>)][0];
-    client?.send(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        method: "vault:create",
-        params: { path: "notes/new.md", type: "file" },
-      }),
-    );
+      // Simulate server pushing a notification
+      const client = [...(wss.clients as Set<WebSocket>)][0];
+      if (!client) {
+        dispose();
+        reject(new Error("mock WebSocket client was not connected"));
+        return;
+      }
+      client.send(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: "vault:create",
+          params: { path: "notes/new.md", type: "file" },
+        }),
+      );
+    });
   });
 
-  test("onFileChange dispatches vault:rename with oldPath", (_, done) => {
-    const { dispose } = adapter.onFileChange((e) => {
-      assert.equal(e.type, "rename");
-      assert.equal(e.path, "notes/new.md");
-      assert.equal(e.oldPath, "notes/old.md");
-      dispose();
-      done();
-    });
+  test("onFileChange dispatches vault:rename with oldPath", async () => {
+    await new Promise<void>((resolve, reject) => {
+      const { dispose } = adapter.onFileChange((e) => {
+        try {
+          assert.equal(e.type, "rename");
+          assert.equal(e.path, "notes/new.md");
+          assert.equal(e.oldPath, "notes/old.md");
+          dispose();
+          resolve();
+        } catch (error) {
+          dispose();
+          reject(error);
+        }
+      });
 
-    const client = [...(wss.clients as Set<WebSocket>)][0];
-    client?.send(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        method: "vault:rename",
-        params: { path: "notes/new.md", oldPath: "notes/old.md", type: "file" },
-      }),
-    );
+      const client = [...(wss.clients as Set<WebSocket>)][0];
+      if (!client) {
+        dispose();
+        reject(new Error("mock WebSocket client was not connected"));
+        return;
+      }
+      client.send(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: "vault:rename",
+          params: { path: "notes/new.md", oldPath: "notes/old.md", type: "file" },
+        }),
+      );
+    });
   });
+
 
   test("unknown notifications are silently ignored", async () => {
     const client = [...(wss.clients as Set<WebSocket>)][0];
@@ -299,7 +324,7 @@ describe("ObsidianAdapter -- auth rejection", () => {
   let wss: WebSocketServer;
   let PORT = 0;
 
-  before(async () => {
+  beforeAll(async () => {
     wss = createMockServer(0, { rejectAuth: true });
     await new Promise<void>((res, rej) => {
       wss.once("listening", res);
@@ -308,7 +333,7 @@ describe("ObsidianAdapter -- auth rejection", () => {
     PORT = (wss.address() as AddressInfo).port;
   });
 
-  after(async () => {
+  afterAll(async () => {
     cleanPortFile();
     // The adapter owns this connection and terminates it after auth rejection.
     // Wait for that close to propagate instead of racing it with a second

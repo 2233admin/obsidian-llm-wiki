@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, test } from 'node:test';
+import { describe, test } from 'bun:test';
 
 import type { Operation, OperationContext } from '../core/types.js';
 import { makeSourceOps } from './source.js';

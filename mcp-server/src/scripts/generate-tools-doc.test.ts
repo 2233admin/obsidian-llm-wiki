@@ -2,7 +2,7 @@
 // the generator produces right now. If this test fails, run
 // `npm run generate-tools-doc` and commit the result.
 
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { generate } from './generate-tools-doc.js';

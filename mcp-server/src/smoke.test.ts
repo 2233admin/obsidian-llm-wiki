@@ -18,7 +18,7 @@
  * the exact artifact shipped in the package.
  */
 
-import { test, after, before } from 'node:test';
+import { test, afterAll, beforeAll } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
@@ -37,7 +37,7 @@ let vaultRoot: string;
 let client: Client;
 let transport: StdioClientTransport;
 
-before(async () => {
+beforeAll(async () => {
   if (!existsSync(BUNDLE_PATH)) {
     throw new Error(
       `smoke test: bundle.js missing at ${BUNDLE_PATH}. Run "npm run rebuild" first.`,
@@ -100,7 +100,7 @@ before(async () => {
   await client.connect(transport);
 });
 
-after(async () => {
+afterAll(async () => {
   try { await client?.close(); } catch { /* best effort */ }
   try { await transport?.close(); } catch { /* best effort */ }
   if (vaultRoot && existsSync(vaultRoot)) {

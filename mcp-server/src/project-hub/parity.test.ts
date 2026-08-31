@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { describe, test } from "node:test";
+import { describe, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AdapterRegistry } from "../adapters/registry.js";

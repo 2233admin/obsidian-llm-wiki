@@ -7,7 +7,7 @@
 //   (test-only, never in the server) and assert stdout.board === the TS string.
 //   test.skip when python absent so Python-less CI still passes.
 
-import { describe, test } from 'node:test';
+import { describe, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';

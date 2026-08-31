@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { test } from "node:test";
+import { test } from "bun:test";
 import { templateManifestFingerprint, type TemplateManifestV1 } from "@obsidian-llm-wiki/agent-wiki-contracts";
 import { makeTemplateImportOps } from "./template-import-ops.js";
 import { MAX_TEMPLATE_IMPORT_BYTES, readTemplateManifestJson } from "./template-import-reader.js";

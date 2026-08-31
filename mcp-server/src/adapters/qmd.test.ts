@@ -5,7 +5,7 @@
  * fake binary (a shell script / node script) fed via the `binary` option.
  * That keeps coverage meaningful without requiring qmd on PATH.
  */
-import { describe, it } from "node:test";
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -22,7 +22,7 @@
  *     npm run build && npm test
  */
 
-import { test, describe, before, beforeEach, afterEach } from "node:test";
+import { test, describe, beforeAll, beforeEach, afterEach } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -346,8 +346,8 @@ describe("MemUAdapter -- unavailable paths", () => {
   });
 });
 
-// Bun's node:test compatibility layer does not currently honor the suite-level
-// `{ skip: ... }` option, so select the skipped suite function explicitly.
+// Bun's suite-level `skip` option is selected explicitly for this optional
+// integration suite so no external database is touched by default.
 const describeMemuIntegration = TEST_DSN ? describe : describe.skip;
 
 describeMemuIntegration(
@@ -355,7 +355,7 @@ describeMemuIntegration(
   () => {
     let adapter: MemUAdapter;
 
-    before(async () => {
+    beforeAll(async () => {
       // Seed fixture. Schema mirrors the columns memu.ts reads plus the
       // pgvector embedding column exercised by searchByVector. Extra columns
       // upstream (e.g. raw_content) are not required for coverage.

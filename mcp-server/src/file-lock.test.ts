@@ -2,10 +2,10 @@
  * withFileLock advisory locking tests (via VaultFs dispatch surface).
  *
  * Covers the three lock states: fresh conflict, stale takeover (>60s),
- * and post-operation cleanup. Uses node:test + tmpdir isolation.
+ * and post-operation cleanup. Uses bun:test + tmpdir isolation.
  */
 
-import { test, describe, after } from 'node:test';
+import { test, describe, afterAll } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,7 +23,7 @@ function makeTempVault(): { vault: string; vaultFs: VaultFs } {
   return { vault: dir, vaultFs: new VaultFs(dir) };
 }
 
-after(() => {
+afterAll(() => {
   for (const dir of tempDirs) {
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
   }

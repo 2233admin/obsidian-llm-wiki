@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, test } from "node:test";
+import { afterEach, describe, test } from "bun:test";
 
 import { verifyStagedCompileArtifacts } from "./compile-verification.js";
 import type { CompileArtifactReceipt } from "./types.js";

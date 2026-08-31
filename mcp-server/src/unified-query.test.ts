@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it } from "bun:test";
 import { AdapterRegistry } from "./adapters/registry.js";
 import type { SearchResult, VaultMindAdapter } from "./adapters/interface.js";
 import { traceUnifiedQuery, unifiedQuery } from "./unified-query.js";

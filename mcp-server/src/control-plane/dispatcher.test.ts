@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, describe, test } from 'node:test';
+import { afterAll, describe, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 
 import type { Operation, OperationContext } from '../core/types.js';
@@ -11,7 +11,7 @@ import { createOperationDispatcher } from './dispatcher.js';
 
 const tempDirs: string[] = [];
 
-after(() => {
+afterAll(() => {
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 

@@ -5,7 +5,7 @@
  * monkey-patching ContextCoreLoader.get() and .byId() after construction.
  */
 
-import { test, describe } from 'node:test';
+import { test, describe } from 'bun:test';
 import assert from 'node:assert/strict';
 
 import { ContextCoreLoader } from './loader.js';

@@ -3,7 +3,7 @@
 // (compiler/kb_meta.py currency). Importing index.js is side-effect-free: the
 // stdio server start is guarded to entry-point invocation only.
 
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';

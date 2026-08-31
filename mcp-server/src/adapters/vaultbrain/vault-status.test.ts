@@ -5,7 +5,7 @@
  * assertion. gatherVaultStatus is covered separately with a fake adapter +
  * a real temp-dir vault to exercise the fs peek and timeout fail-close path.
  */
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

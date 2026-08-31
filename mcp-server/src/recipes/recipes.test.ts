@@ -1,11 +1,11 @@
 /**
  * Recipe framework + registry unit tests.
  *
- * Uses node:test (built-in) + temporary directories for filesystem isolation.
+ * Uses bun:test + temporary directories for filesystem isolation.
  * No external dependencies required.
  */
 
-import { test, describe, beforeEach, after } from 'node:test';
+import { test, describe, beforeEach, afterAll } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -66,7 +66,7 @@ No secrets needed.
 // Collect temp dirs to clean up after all tests
 const tempDirs: string[] = [];
 
-after(() => {
+afterAll(() => {
   for (const dir of tempDirs) {
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
@@ -361,7 +361,7 @@ describe('appendHeartbeat', () => {
   // Use a unique id to avoid cross-test pollution
   const testId = `_test-${randomUUID()}`;
 
-  after(() => {
+  afterAll(() => {
     const dir = join(homedir(), '.vault-mind', 'recipes', testId);
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
   });

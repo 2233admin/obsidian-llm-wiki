@@ -1,10 +1,10 @@
 /**
  * vault.writeAIOutput + vault.sweepAIOutput unit tests.
  *
- * Uses node:test + tmpdir isolation. No external test deps.
+ * Uses bun:test + tmpdir isolation. No external test deps.
  */
 
-import { test, describe, beforeEach, after } from 'node:test';
+import { test, describe, beforeEach, afterAll } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
@@ -51,7 +51,7 @@ function writeFile(vault: string, relPath: string, content: string): string {
   return full2;
 }
 
-after(() => {
+afterAll(() => {
   for (const dir of tempDirs) {
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
