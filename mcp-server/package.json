@@ -29,7 +29,7 @@
     "visual-workspace:build": "node -e \"require('node:fs').rmSync('../packages/visual-workspace/dist',{recursive:true,force:true})\" && tsc -p ../packages/visual-workspace/tsconfig.build.json --typeRoots ./node_modules/@types",
     "problem-intake:build": "node -e \"require('node:fs').rmSync('../packages/problem-intake/dist',{recursive:true,force:true})\" && tsc -p ../packages/problem-intake/tsconfig.build.json --typeRoots ./node_modules/@types",
     "contracts:build": "node -e \"require('node:fs').rmSync('../packages/agent-wiki-contracts/dist',{recursive:true,force:true})\" && tsc -p ../packages/agent-wiki-contracts/tsconfig.build.json --typeRoots ./node_modules/@types",
-    "contracts:link": "node -e \"const fs=require('node:fs'),p=require('node:path');const d=p.resolve('../packages/visual-workspace/node_modules/@obsidian-llm-wiki');fs.mkdirSync(d,{recursive:true});const t=p.join(d,'agent-wiki-contracts');try{fs.lstatSync(t)}catch{fs.symlinkSync(p.resolve('../packages/agent-wiki-contracts'),t,'junction')}\"",
+    "contracts:link": "node ../scripts/ensure-local-package-link.mjs",
     "platforms:build": "npm run contracts:build && npm run contracts:link && npm run settings:build && npm run agent-domain:build && npm run visual-workspace:build && npm run problem-intake:build",
     "prebuild": "npm run platforms:build",
     "build": "tsc",

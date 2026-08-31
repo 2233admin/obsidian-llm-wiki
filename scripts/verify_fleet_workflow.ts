@@ -28,8 +28,10 @@ import type { makeProjectOps as makeProjectOpsType } from '../mcp-server/src/pro
 import type { makeWorkflowOps as makeWorkflowOpsType } from '../mcp-server/src/workflow/workflow.ts';
 import type { fingerprintRecoveryValue as fingerprintRecoveryValueType } from '../mcp-server/src/project-hub/contract-support.ts';
 import type { Operation, OperationContext } from '../mcp-server/src/core/types.ts';
+import { ensureLocalPackageLink } from './ensure-local-package-link.mjs';
 
 const MCP_SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../mcp-server');
+const REPOSITORY_ROOT = dirname(MCP_SERVER_DIR);
 const PACKAGE_ROOT = resolve(MCP_SERVER_DIR, '../packages');
 const SHARED_PACKAGE_BUILDS = [
   {
@@ -86,16 +88,48 @@ const VISUAL_WORKSPACE_CONTRACT_LINK = resolve(
 );
 
 function ensureVisualWorkspaceContractLink(): void {
-  if (existsSync(VISUAL_WORKSPACE_CONTRACT_LINK)) return;
-  mkdirSync(dirname(VISUAL_WORKSPACE_CONTRACT_LINK), { recursive: true });
-  symlinkSync(
+  ensureLocalPackageLink(
+    resolve(PACKAGE_ROOT, 'visual-workspace'),
+    '@obsidian-llm-wiki',
+    'agent-wiki-contracts',
     resolve(PACKAGE_ROOT, 'agent-wiki-contracts'),
-    VISUAL_WORKSPACE_CONTRACT_LINK,
-    process.platform === 'win32' ? 'junction' : 'dir',
   );
 }
 
+function assertSharedPackageOutputsSafe(): void {
+  const repositoryStats = lstatSync(REPOSITORY_ROOT);
+  assert(!repositoryStats.isSymbolicLink(), `Fleet verifier refuses symlinked repository root: ${REPOSITORY_ROOT}`);
+  for (const { output } of SHARED_PACKAGE_BUILDS) {
+    const outputPath = resolve(output);
+    const relativeOutput = relative(REPOSITORY_ROOT, outputPath);
+    assert(
+      relativeOutput !== '..'
+      && !relativeOutput.startsWith(`..${sep}`)
+      && !isAbsolute(relativeOutput),
+      `Fleet verifier shared package output escaped the repository: ${outputPath}`,
+    );
+
+    let currentPath = REPOSITORY_ROOT;
+    for (const segment of relativeOutput.split(sep)) {
+      if (!segment) continue;
+      currentPath = join(currentPath, segment);
+      let stats: Stats;
+      try {
+        stats = lstatSync(currentPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') break;
+        throw error;
+      }
+      assert(!stats.isSymbolicLink(), `Fleet verifier refuses symlinked shared package output path: ${currentPath}`);
+      if (currentPath === outputPath) {
+        assert(stats.isDirectory(), `Fleet verifier shared package output is not a directory: ${currentPath}`);
+      }
+    }
+  }
+}
+
 export function ensureSharedPackageBuild(): void {
+  assertSharedPackageOutputsSafe();
   ensureVisualWorkspaceContractLink();
   const identity = sharedPackageSourceDigest();
   if (SHARED_PACKAGE_BUILDS.every(({ entrypoint, output }) =>
