@@ -21,7 +21,10 @@ RELEASE_INSTALL_ALLOWLIST: tuple[Path, ...] = (
     Path("mcp-server/agent-domain-cli.js"),
     Path("mcp-server/memu-query.js"),
     Path("mcp-server/usage-cli.js"),
+    Path("mcp-server/recovery-flow-cli.js"),
+    Path("mcp-server/setup-cli.js"),
     Path("mcp-server/session-archiver.js"),
+    Path("mcp-server/vault-cli.js"),
     Path("mcp-server/package.json"),
     Path("LICENSE"),
 )

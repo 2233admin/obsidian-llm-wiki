@@ -48,10 +48,14 @@ def test_default_mcp_test_command_discovers_legacy_and_colocated_suites() -> Non
     assert package["bin"]["llmwiki-agent"] == "agent-domain-cli.js"
     assert package["bin"]["memu-query"] == "memu-query.js"
     assert package["bin"]["llmwiki-usage"] == "usage-cli.js"
+    assert package["bin"]["llmwiki-recovery"] == "recovery-flow-cli.js"
+    assert package["bin"]["llmwiki-setup"] == "setup-cli.js"
     assert package["bin"]["session-archiver"] == "session-archiver.js"
+    assert package["bin"]["vault"] == "vault-cli.js"
     assert "types" not in package
     assert {
-        "agent-domain-cli.js", "memu-query.js", "usage-cli.js", "session-archiver.js",
+        "agent-domain-cli.js", "memu-query.js", "usage-cli.js",
+        "recovery-flow-cli.js", "setup-cli.js", "session-archiver.js", "vault-cli.js",
     } <= set(package["files"])
     assert scripts["verify:bundle"].endswith("node scripts/verify-bundles.mjs")
     assert "git status" not in scripts["verify:bundle"]
@@ -81,7 +85,10 @@ def test_release_workflows_package_and_verify_every_production_bundle() -> None:
     assert Path("mcp-server/agent-domain-cli.js") in RELEASE_INSTALL_ALLOWLIST
     assert Path("mcp-server/memu-query.js") in RELEASE_INSTALL_ALLOWLIST
     assert Path("mcp-server/usage-cli.js") in RELEASE_INSTALL_ALLOWLIST
+    assert Path("mcp-server/recovery-flow-cli.js") in RELEASE_INSTALL_ALLOWLIST
+    assert Path("mcp-server/setup-cli.js") in RELEASE_INSTALL_ALLOWLIST
     assert Path("mcp-server/session-archiver.js") in RELEASE_INSTALL_ALLOWLIST
+    assert Path("mcp-server/vault-cli.js") in RELEASE_INSTALL_ALLOWLIST
 
 
 def test_required_operation_report_covers_every_release_capability() -> None:
