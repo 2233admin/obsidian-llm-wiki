@@ -40,6 +40,14 @@ plugin would re-render for free the moment `board.md` changes.
 - Compile failure surfaces as a Notice, never blocks the promote result
   (promote already succeeded; view refresh is best-effort).
 
+## Scope alignment — 2026-09-02
+
+The MCP/local Work-OS view slice is delivered in commit `cc41342`:
+
+- `project.issue.list` and `project.board.get` rescan canonical issue notes on every call and expose `sourceRevision` plus `refreshedAt`.
+- An existing derived `board.md` refreshes after MCP writes or external issue-note changes; it is never created as a second source of truth.
+- The remaining acceptance is plugin-specific: promote-triggered Canvas/current-truth regeneration, the opt-out setting, and failure Notice behavior.
+
 ## Baseline (2026-07-16)
 
 Target = GitHub main `2233admin/obsidian-llm-wiki`, plugin 0.4.0-beta.1
