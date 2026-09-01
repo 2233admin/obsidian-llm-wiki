@@ -26,8 +26,10 @@ import {
   blockedByRefs,
   renderKanbanBoard,
   detectVaultLang,
+  detectBoardLang,
   authoritativeHeadDiagnostics,
   currentAuthoritativeHeads,
+  workOsProjectRevision,
   parseFm,
   splitBody,
   DEFAULT_STATE,
@@ -130,6 +132,44 @@ export function writeVaultBytes(vaultPath: string, relPath: string, content: str
   // Write LF bytes (not text mode) so Windows CRLF translation never diverges
   // the artifact from the Python renderer's bytes.
   writeFileSync(fullPath, Buffer.from(content, 'utf-8'));
+}
+
+function projectBoardPath(notes: WorkNote[], project: string): string | null {
+  const anchor =
+    notes.find((note) => note.entity === `project/${project}`) ??
+    notes.find((note) => isAuthoritative(note.raw) && (note.entity || '').startsWith(`project/${project}/`));
+  if (!anchor) return null;
+  const anchorDir = dirname(anchor.note_id);
+  return anchorDir && anchorDir !== '.' ? `${anchorDir}/board.md` : 'board.md';
+}
+
+export function refreshProjectBoardIfPresent(
+  vaultPath: string,
+  project: string,
+  store?: VaultStore,
+): string | null {
+  const notes = scanWorkNotes(vaultPath);
+  const boardRel = projectBoardPath(notes, project);
+  if (!boardRel) return null;
+  const boardExists = store ? store.isFile(boardRel) : existsSync(join(vaultPath, boardRel));
+  if (!boardExists) return null;
+  const existing = store ? store.readText(boardRel) : readText(join(vaultPath, boardRel));
+  const lang = detectBoardLang(existing ?? '', resolveLang(undefined, notes));
+  const content = renderKanbanBoard(currentAuthoritativeHeads(notes), project, lang);
+  if (existing !== content) writeVaultBytes(vaultPath, boardRel, content, store);
+  return boardRel;
+}
+
+function projectReadMetadata(notes: WorkNote[], project: string): {
+  source: 'work-os';
+  sourceRevision: string;
+  refreshedAt: string;
+} {
+  return {
+    source: 'work-os',
+    sourceRevision: workOsProjectRevision(notes, project),
+    refreshedAt: new Date().toISOString(),
+  };
 }
 
 function isoDate(): string {
@@ -850,7 +890,7 @@ export function makeProjectOps(vaultPath: string, options: { store?: VaultStore 
           .filter((n) => !stateFilter || workState(n.raw) === stateFilter)
           .filter((n) => !assignee || (typeof n.raw.assignee === 'string' && n.raw.assignee === assignee))
           .map((n) => issueView(n, project));
-        return { count: issues.length, issues, diagnostics };
+        return { count: issues.length, issues, diagnostics, ...projectReadMetadata(scanned, project) };
       },
     },
     {
@@ -1039,15 +1079,16 @@ export function makeProjectOps(vaultPath: string, options: { store?: VaultStore 
         const current = currentAuthoritativeHeads(authoritative);
         const lang = resolveLang(params.lang, notes);
         const content = renderKanbanBoard(current, project, lang);
-        const result: Record<string, unknown> = { content, lang, project, diagnostics };
+        const result: Record<string, unknown> = {
+          content,
+          lang,
+          project,
+          diagnostics,
+          ...projectReadMetadata(notes, project),
+        };
         if (write) {
-          // Write board.md next to the project anchor (or the first issue's dir).
-          const anchor =
-            notes.find((n) => n.entity === `project/${project}`) ??
-            authoritative.find((n) => (n.entity || '').startsWith(`project/${project}/`));
-          if (anchor) {
-            const anchorDir = dirname(anchor.note_id);
-            const boardRel = anchorDir ? `${anchorDir}/board.md` : 'board.md';
+          const boardRel = projectBoardPath(notes, project);
+          if (boardRel) {
             writeVaultBytes(vaultPath, boardRel, content, store);
             result.written = boardRel;
           }

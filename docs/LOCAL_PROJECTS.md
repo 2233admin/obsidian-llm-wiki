@@ -30,6 +30,7 @@ Projects/alpha.md                       # shared Project Registry record
 ```
 
 No docket folders, no seeded `board.md` — the board is derived on demand from the issue notes.
+`project.issue.list` and `project.board.get` rescan the Work-OS notes on every call and return a stable `sourceRevision` plus `refreshedAt`. If a derived `board.md` already exists, issue-note changes refresh that file after the watcher debounce; the file remains a projection, never ticket truth.
 
 ## Work-OS issue schema
 
@@ -167,10 +168,10 @@ Create apply is replay-safe after a provider success has been recorded. Before t
 This is not a claim of provider-side exactly-once delivery. If the provider accepted a create but the client lost the response or was interrupted before the success receipt became durable, LLM Wiki cannot prove the remote outcome. The pending receipt remains `outcome-unknown`, automatic replay is blocked, and the remote item must be reconciled and promoted into canonical origin metadata before retrying; LLM Wiki never guesses that an unknown response was safe to POST again.
 
 ## Boundaries
-
 - This is not a cloud backend and does not run a scheduler.
 - The source of truth is the work-OS Markdown notes in the vault.
-- The Kanban board is a derived view (regenerable; safe to gitignore) and stays in the obsidian-kanban plugin format.
+- `project.issue.list` and `project.board.get` are live reads over that source; clients must compare `sourceRevision` when deciding whether a cached projection is stale.
+- The Kanban board is a derived view (regenerable; safe to gitignore) and stays in the obsidian-kanban plugin format. An existing `board.md` is refreshed from issue-note changes, but it is not authoritative.
 - The board is rendered **TS-only** — no Python subprocess is invoked by the server.
 - Reviewed durable knowledge should still move through `20-Decisions/`, `30-Architecture/`, or `40-Runbooks/`.
 

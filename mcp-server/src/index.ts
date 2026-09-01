@@ -42,6 +42,7 @@ import { LegacyCompileRunAdapter } from "./compile/compile-run-port.js";
 import { LegacyAgentRunnerAdapter, PythonEvaluateRunner } from "./agent/agent-runner-port.js";
 import { CANONICAL_VAULT_ENV, readVaultEnvironment } from "./runtime-env.js";
 import { VaultFileWatcher } from "./vault-watcher.js";
+import { refreshProjectBoardIfPresent } from "./project/project.js";
 
 
 // Precompiled regex patterns for performance (avoid recompilation on every call)
@@ -83,6 +84,8 @@ const GLOB_ESCAPE_RE = /[.+^${}()|[\]\\]/g;
 const PATHSEP_RE = /\\/g;
 /** Detect a Windows drive-letter absolute-path prefix. */
 const WIN_ABS_RE = /^[A-Za-z]:[\\/]/;
+/** Canonical Work-OS issue path whose changes invalidate a derived board. */
+const WORK_OS_ISSUE_PATH_RE = /^01-Projects\/([^/]+)\/issues\/[^/]+\.md$/;
 /** Remove fenced code blocks (alias for CODE_FENCE_RE for API compat) */
 const CODE_BLOCK_RE = CODE_FENCE_RE;
 
@@ -1786,6 +1789,31 @@ async function main(): Promise<void> {
     warn: (msg) => process.stderr.write(`[WARN] ${msg}\n`),
     error: (msg) => process.stderr.write(`[ERROR] ${msg}\n`),
   };
+  const boardRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  function scheduleProjectBoardRefresh(relPath: string): void {
+    const normalized = relPath.replace(/\\/g, "/");
+    const match = normalized.match(WORK_OS_ISSUE_PATH_RE);
+    if (!match) return;
+    const project = match[1]!;
+    const previous = boardRefreshTimers.get(project);
+    clearTimeout(previous);
+    const timer = setTimeout(function (): void {
+      boardRefreshTimers.delete(project);
+      try {
+        refreshProjectBoardIfPresent(config.vault_path, project, vaultStore);
+      } catch (error) {
+        stderrLogger.warn(
+          `Work-OS board refresh failed for ${project}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }, 250);
+    timer.unref?.();
+    boardRefreshTimers.set(project, timer);
+  }
+  function clearProjectBoardRefreshTimers(): void {
+    for (const timer of boardRefreshTimers.values()) clearTimeout(timer);
+    boardRefreshTimers.clear();
+  }
   const obsidianAdapter = registry.get("obsidian");
   const hasObsidianEvents = Boolean(
     obsidianAdapter?.isAvailable && typeof obsidianAdapter.onFileChange === "function",
@@ -1856,6 +1884,7 @@ async function main(): Promise<void> {
     if (typeof relPath !== "string" || !relPath.endsWith(".md")) return;
     compileTrigger.onFileChange(relPath, event);
     queueVaultBrainPath(relPath);
+    scheduleProjectBoardRefresh(relPath);
   };
 
   const applyWriteEffect = (effect: WriteEffect): void => {
@@ -1935,6 +1964,7 @@ async function main(): Promise<void> {
     if (!shutdownPromise) {
       shutdownPromise = (async () => {
         clearTimeout(watchFlushTimer);
+        clearProjectBoardRefreshTimers();
         await cancelBackfillAndWait();
         await watchRunner.shutdown();
         vaultWatcher.stop();
@@ -1955,6 +1985,7 @@ async function main(): Promise<void> {
   process.once("SIGTERM", handleSignal);
   process.once("exit", () => {
     clearTimeout(watchFlushTimer);
+    clearProjectBoardRefreshTimers();
     vaultWatcher.stop();
   });
 
