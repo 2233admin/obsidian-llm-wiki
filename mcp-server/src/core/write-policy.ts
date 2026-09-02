@@ -383,6 +383,10 @@ function settingsOperationAllowsTarget(toolName: string, target: string): boolea
 
 function governedBackendOperationAllowsTarget(toolName: string, target: string): boolean {
   const normalized = normalizePolicyPath(target);
+  if (toolName === 'memory.project.knowledge.promote') {
+    return /^10-Projects\/[a-z0-9][a-z0-9-]*\/knowledge\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/u.test(normalized)
+      || /^10-Projects\/[a-z0-9][a-z0-9-]*\/agents\/(?:[A-Za-z0-9._-]+|\*\*)\/research\/records\/[A-Za-z0-9._-]+\.json$/u.test(normalized);
+  }
   if (toolName === 'workflow.recovery.apply') {
     return normalized === '.vault-mind/_leases.json'
       || normalized === '.vault-mind/_work-run.lock'

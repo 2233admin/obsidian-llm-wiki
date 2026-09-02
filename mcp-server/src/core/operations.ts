@@ -33,6 +33,7 @@ import { makeProvenanceOps } from '../holons/provenance.js';
 import { makeGraphOps } from '../holons/graph.js';
 import { makeVaultWriteOps } from '../holons/write.js';
 import { makeMemoryOps } from '../memory/memory.js';
+import { makeProjectMemoryOps } from './project-memory-operations.js';
 import { makeProjectOps } from '../project/project.js';
 import { createDefaultRecoveryRuntime, makeProjectHubOps } from '../project/project-hub.js';
 import { makeIngestOps } from '../ingest/ingest.js';
@@ -1596,6 +1597,7 @@ export function makeAllOperations(deps: AllOperationsDeps): Operation[] {
     ...makeGraphOps(contextCoreLoader, vaultPath),
     ...makeVaultWriteOps(vaultPath, contextCoreLoader),
     ...makeMemoryOps(vaultPath),
+    ...makeProjectMemoryOps(vaultPath, { store: deps.store }),
     ...projectOps,
     ...makeProjectHubOps(registry, settingsService, {
       loadVisualTriage: projectHubIntegration.loadVisualTriage,

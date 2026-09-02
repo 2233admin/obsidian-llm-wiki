@@ -3,12 +3,13 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { badRequest, conflict, notFound } from './types.js';
 import type { Operation, OperationContext } from './types.js';
-import { badRequest } from './types.js';
 import { memoryPolicyBasePath } from './write-policy.js';
 import { resolveProjectContext } from '../project/project-context.js';
 import {
@@ -37,6 +38,12 @@ const RESEARCH_RECORD_SCHEMA = 'research-record/v1';
 const SESSION_RECORDS_DIR = 'sessions/records';
 const SESSION_EVIDENCE_DIR = 'sessions/evidence';
 const RESEARCH_RECORDS_DIR = 'research/records';
+const KNOWLEDGE_DIR = 'knowledge';
+const PROMOTION_SCHEMA = 'project-knowledge-promotion/v1' as const;
+const MAX_PROMOTION_TITLE = 256;
+const MAX_PROMOTION_CITATIONS = 64;
+const MAX_PROMOTION_CITATION_LENGTH = 1024;
+const MAX_PROMOTION_RECEIPT_BYTES = 16 * 1024;
 
 interface ProjectMemoryOpsOptions {
   store?: VaultStore;
@@ -45,6 +52,24 @@ interface ProjectMemoryOpsOptions {
 interface PersistedResearchRecord extends ResearchRecord {
   readonly revision: number;
   readonly contentHash: string;
+}
+interface PromotionReceipt {
+  readonly schemaVersion: typeof PROMOTION_SCHEMA;
+  readonly fingerprint: string;
+  readonly projectId: string;
+  readonly recordId: string;
+  readonly title: string;
+  readonly slug: string;
+  readonly reviewer: string;
+  readonly citations: string[];
+  readonly path: string;
+  readonly sourceRecordPath: string;
+  readonly draftContentHash: string;
+  readonly promoted: true;
+  readonly promotedAt: string;
+}
+interface PromotableResearchRecord extends PersistedResearchRecord {
+  readonly promotionReceipt?: PromotionReceipt;
 }
 
 /** Persist only the cited, reviewable Work Run draft projection; output bytes stay out of durable memory. */
@@ -147,6 +172,29 @@ export function makeProjectMemoryOps(vaultPath: string, options: ProjectMemoryOp
       handler: async (ctx, params) => saveResearchRecord(vaultPath, options.store, ctx, params),
     },
     {
+      name: 'memory.project.knowledge.promote',
+      namespace: 'memory',
+      description: 'Promote a human-reviewed project research draft into durable project knowledge.',
+      mutating: true,
+      closedParams: true,
+      writePolicy: {
+        realWrite: 'always',
+        targets: (ctx, params) => promotionPolicyPaths(ctx, params),
+        audit: 'required',
+      },
+      params: {
+        project: { type: 'string', required: true, description: 'Canonical project/<slug> Project ID' },
+        recordId: { type: 'string', required: true, description: 'Project-scoped research record identifier' },
+        expectedContentHash: { type: 'string', required: true, description: 'Current research draft content hash' },
+        reviewer: { type: 'string', required: true, description: 'Human reviewer in person:<name> form' },
+        title: { type: 'string', required: true, description: 'Bounded project knowledge title' },
+        slug: { type: 'string', required: true, description: 'Safe lowercase destination slug' },
+        citations: { type: 'array', required: true, description: 'One or more local citation targets' },
+        apply: { type: 'boolean', required: true, description: 'Must be true to perform promotion' },
+      },
+      handler: async (ctx, params) => promoteProjectKnowledge(vaultPath, options.store ?? ctx.store, ctx, params),
+    },
+    {
       name: 'project.context.compile',
       namespace: 'project',
       description: 'Compile a cited, read-only project-context/v1 from durable Session and research records.',
@@ -234,6 +282,313 @@ function persistSessionEvidence(
     evidence,
   );
   return { recordPath, evidencePath };
+}
+
+function promotionPolicyPaths(ctx: OperationContext, params: Record<string, unknown>): string[] {
+  const project = resolveProjectContext(ctx.config.vault_path, params.project as string, 'memory.project.knowledge.promote', {
+    recordCompatibility: false,
+  });
+  if (params.project !== project.projectId) throw badRequest('project must be the canonical project/<slug> ID');
+  const slug = promotionSlug(params.slug);
+  const recordId = safeSegment(params.recordId, 'recordId');
+  const found = findResearchRecord(ctx.config.vault_path, ctx.store, project.slug, project.projectId, recordId);
+  return [
+    `10-Projects/${project.slug}/${KNOWLEDGE_DIR}/${slug}.md`,
+    found?.path ?? `10-Projects/${project.slug}/agents/**/${RESEARCH_RECORDS_DIR}/${recordId}.json`,
+  ];
+}
+
+function promoteProjectKnowledge(
+  vaultPath: string,
+  store: VaultStore | undefined,
+  _ctx: OperationContext,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  if (params.apply !== true) throw badRequest('apply=true is required for project knowledge promotion');
+  const project = resolveProjectContext(vaultPath, params.project as string, 'memory.project.knowledge.promote', {
+    recordCompatibility: false,
+  });
+  if (params.project !== project.projectId) throw badRequest('project must be the canonical project/<slug> ID');
+
+  const recordId = safeSegment(params.recordId, 'recordId');
+  const expectedContentHash = promotionHash(params.expectedContentHash);
+  const reviewer = promotionReviewer(params.reviewer);
+  const title = promotionTitle(params.title);
+  const slug = promotionSlug(params.slug);
+  const citations = promotionCitations(params.citations);
+  const found = findResearchRecord(vaultPath, store, project.slug, project.projectId, recordId);
+  if (!found) throw notFound(`Research record not found: ${recordId}`);
+  const current = found.record;
+  if (current.contentHash !== expectedContentHash) throw conflict('Research draft content hash is stale');
+
+  const path = `10-Projects/${project.slug}/${KNOWLEDGE_DIR}/${slug}.md`;
+  const fingerprint = sha256(canonicalJson({
+    projectId: project.projectId,
+    recordId,
+    expectedContentHash,
+    reviewer,
+    title,
+    slug,
+    citations,
+  }));
+  const prior = current.promotionReceipt;
+  if (prior) {
+    if (!samePromotionReceiptInput(prior, { fingerprint, projectId: project.projectId, recordId, title, slug, reviewer, citations, path, sourceRecordPath: found.path, draftContentHash: expectedContentHash })) {
+      throw conflict('Research draft already has a different promotion; changed replay inputs are rejected');
+    }
+    return promotionResult(prior, true);
+  }
+  if (current.reviewStatus !== 'draft' && current.reviewStatus !== 'reviewed') {
+    throw conflict('Research draft is already promoted or has an unsupported review status');
+  }
+
+  const receipt: PromotionReceipt = {
+    schemaVersion: PROMOTION_SCHEMA,
+    fingerprint,
+    projectId: project.projectId,
+    recordId,
+    title,
+    slug,
+    reviewer,
+    citations: [...citations],
+    path,
+    sourceRecordPath: found.path,
+    draftContentHash: expectedContentHash,
+    promoted: true,
+    promotedAt: new Date().toISOString(),
+  };
+  if (Buffer.byteLength(JSON.stringify(receipt), 'utf8') > MAX_PROMOTION_RECEIPT_BYTES) {
+    throw badRequest('Promotion receipt exceeds its size bound');
+  }
+  const previousKnowledge = snapshotText(vaultPath, store, path);
+  const previousDraft = snapshotText(vaultPath, store, found.path);
+  if (previousKnowledge.exists) throw conflict(`Project knowledge destination already exists: ${path}`);
+
+  try {
+    writeText(vaultPath, store, path, renderProjectKnowledge(receipt, current));
+    writeJson(vaultPath, store, found.path, {
+      ...current,
+      reviewStatus: 'promoted',
+      promotionReceipt: receipt,
+    });
+  } catch (error) {
+    restoreText(vaultPath, store, path, previousKnowledge);
+    restoreText(vaultPath, store, found.path, previousDraft);
+    throw error;
+  }
+  return promotionResult(receipt, false);
+}
+
+function findResearchRecord(
+  vaultPath: string,
+  store: VaultStore | undefined,
+  projectSlug: string,
+  projectId: string,
+  recordId: string,
+): { path: string; record: PromotableResearchRecord } | undefined {
+  const prefix = `10-Projects/${projectSlug}/agents`;
+  const paths = new Set<string>();
+  if (store) {
+    for (const path of store.listFiles(prefix)) {
+      if (path.endsWith(`/${RESEARCH_RECORDS_DIR}/${recordId}.json`)) paths.add(path);
+    }
+  }
+  const root = resolve(vaultPath, ...prefix.split('/'));
+  if (existsSync(root) && statSync(root).isDirectory()) {
+    const visit = (directory: string): void => {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const full = join(directory, entry.name);
+        if (entry.isDirectory()) visit(full);
+        else if (entry.isFile() && entry.name === `${recordId}.json` && full.replaceAll('\\', '/').includes(`/${RESEARCH_RECORDS_DIR}/`)) {
+          paths.add(relative(vaultPath, full).replaceAll('\\', '/'));
+        }
+      }
+    };
+    visit(root);
+  }
+  for (const path of [...paths].sort()) {
+    const candidate = readStoredJson<PromotableResearchRecord>(vaultPath, store, path);
+    if (candidate?.schemaVersion === RESEARCH_RECORD_SCHEMA && candidate.projectId === projectId && candidate.recordId === recordId) {
+      return { path, record: candidate };
+    }
+  }
+  return undefined;
+}
+
+function renderProjectKnowledge(receipt: PromotionReceipt, record: PromotableResearchRecord): string {
+  const lines = [
+    '---',
+    'llmwiki_type: project_knowledge',
+    `project-id: ${yamlScalar(receipt.projectId)}`,
+    `reviewed-by: ${yamlScalar(receipt.reviewer)}`,
+    `reviewed-at: ${yamlScalar(receipt.promotedAt)}`,
+    `source-record: ${yamlScalar(receipt.sourceRecordPath)}`,
+    'citations:',
+    ...receipt.citations.map((citation) => `  - ${JSON.stringify(citation)}`),
+    '---',
+    '',
+    `# ${receipt.title.replace(/[\r\n]+/gu, ' ')}`,
+    '',
+  ];
+  appendKnowledgeSection(lines, 'Question', record.question);
+  appendKnowledgeSection(lines, 'Observations', record.observations);
+  appendKnowledgeSection(lines, 'Decisions', record.decisions);
+  appendKnowledgeSection(lines, 'Uncertainties', record.uncertainties);
+  if (record.nextHandoff) appendKnowledgeSection(lines, 'Next handoff', record.nextHandoff);
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+function appendKnowledgeSection(lines: string[], heading: string, value: unknown): void {
+  const values = Array.isArray(value) ? value : value === undefined ? [] : [value];
+  const normalized = values
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, 64)
+    .map((item) => item.trim().slice(0, 2048));
+  if (normalized.length === 0) return;
+  lines.push(`## ${heading}`, '');
+  for (const item of normalized) lines.push(`- ${item.replace(/[\r\n]+/gu, ' ')}`);
+  lines.push('');
+}
+
+function yamlScalar(value: string): string {
+  return /^[A-Za-z0-9._:/-]+$/u.test(value) ? value : JSON.stringify(value);
+}
+
+function promotionResult(receipt: PromotionReceipt, idempotentReplay: boolean): Record<string, unknown> {
+  return {
+    promoted: true,
+    path: receipt.path,
+    draftContentHash: receipt.draftContentHash,
+    ...(idempotentReplay ? { idempotentReplay: true } : {}),
+    receipt: {
+      schemaVersion: receipt.schemaVersion,
+      fingerprint: receipt.fingerprint,
+      projectId: receipt.projectId,
+      recordId: receipt.recordId,
+      title: receipt.title,
+      slug: receipt.slug,
+      reviewer: receipt.reviewer,
+      citations: [...receipt.citations],
+      path: receipt.path,
+      sourceRecordPath: receipt.sourceRecordPath,
+      draftContentHash: receipt.draftContentHash,
+      promoted: true,
+      promotedAt: receipt.promotedAt,
+    },
+  };
+}
+
+function samePromotionReceiptInput(
+  prior: PromotionReceipt,
+  next: Pick<PromotionReceipt, 'fingerprint' | 'projectId' | 'recordId' | 'title' | 'slug' | 'reviewer' | 'citations' | 'path' | 'sourceRecordPath' | 'draftContentHash'>,
+): boolean {
+  return prior.fingerprint === next.fingerprint
+    && prior.projectId === next.projectId
+    && prior.recordId === next.recordId
+    && prior.title === next.title
+    && prior.slug === next.slug
+    && prior.reviewer === next.reviewer
+    && canonicalJson(prior.citations) === canonicalJson(next.citations)
+    && prior.path === next.path
+    && prior.sourceRecordPath === next.sourceRecordPath
+    && prior.draftContentHash === next.draftContentHash;
+}
+
+function promotionHash(value: unknown): string {
+  if (typeof value !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(value.trim())) throw badRequest('expectedContentHash must be a sha256 content hash');
+  return value.trim();
+}
+
+function promotionReviewer(value: unknown): string {
+  if (typeof value !== 'string' || !/^person:[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$/u.test(value.trim())) {
+    throw badRequest('reviewer must be a person:<name> identity');
+  }
+  return value.trim();
+}
+
+function promotionTitle(value: unknown): string {
+  if (typeof value !== 'string') throw badRequest('title must be a string');
+  const title = value.trim();
+  if (!title || title.length > MAX_PROMOTION_TITLE) throw badRequest('title must be non-empty and bounded');
+  return title;
+}
+
+function promotionSlug(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value.trim()) || value.trim().length > 128) {
+    throw badRequest('slug must be a safe lowercase kebab-case segment');
+  }
+  return value.trim();
+}
+
+function promotionCitations(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_PROMOTION_CITATIONS) {
+    throw badRequest('at least one citation target is required');
+  }
+  return value.map((item, index) => {
+    if (typeof item !== 'string') throw badRequest(`citations[${index}] must be a string`);
+    const citation = item.trim();
+    if (
+      !citation
+      || citation.length > MAX_PROMOTION_CITATION_LENGTH
+      || citation.includes('\0')
+      || citation.startsWith('/')
+      || citation.startsWith('\\\\')
+      || /^[A-Za-z]:[\\/]/u.test(citation)
+      || /^file:/iu.test(citation)
+      || citation.split(/[\\/]/u).some((part) => part === '.' || part === '..')
+    ) {
+      throw badRequest(`citations[${index}] must be a safe citation target`);
+    }
+    return citation;
+  });
+}
+
+interface TextSnapshot {
+  exists: boolean;
+  content?: string;
+}
+
+function snapshotText(vaultPath: string, store: VaultStore | undefined, path: string): TextSnapshot {
+  if (store) {
+    const content = store.readText(path);
+    return content === null ? { exists: false } : { exists: true, content };
+  }
+  const fullPath = resolve(vaultPath, ...path.split('/'));
+  return existsSync(fullPath) ? { exists: true, content: readFileSync(fullPath, 'utf8') } : { exists: false };
+}
+
+function restoreText(vaultPath: string, store: VaultStore | undefined, path: string, snapshot: TextSnapshot): void {
+  try {
+    if (snapshot.exists) {
+      writeText(vaultPath, store, path, snapshot.content ?? '');
+    } else if (store) {
+      store.remove(path, { lock: false });
+    } else {
+      rmSync(resolve(vaultPath, ...path.split('/')), { force: true });
+    }
+  } catch {
+    // Preserve the original write failure; the normal store is best-effort during rollback.
+  }
+}
+
+function readStoredJson<T>(vaultPath: string, store: VaultStore | undefined, path: string): T | undefined {
+  const content = snapshotText(vaultPath, store, path);
+  if (!content.exists || content.content === undefined) return undefined;
+  try {
+    return JSON.parse(content.content) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeText(vaultPath: string, store: VaultStore | undefined, path: string, content: string): void {
+  if (store) {
+    store.writeText(path, content);
+    return;
+  }
+  const fullPath = resolve(vaultPath, ...path.split('/'));
+  mkdirSync(join(fullPath, '..'), { recursive: true });
+  writeFileSync(fullPath, content, 'utf8');
 }
 
 function saveResearchRecord(

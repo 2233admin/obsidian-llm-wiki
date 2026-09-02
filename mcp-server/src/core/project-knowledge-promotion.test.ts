@@ -1,0 +1,149 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { FileVaultStore } from '../vault/store.js';
+import { makeProjectMemoryOps } from './project-memory-operations.js';
+import type { OperationContext } from './types.js';
+
+const basePromotion = {
+  project: 'project/alpha',
+  reviewer: 'person:curry',
+  title: 'Evidence-first result',
+  slug: 'evidence-first-result',
+  citations: ['00-Inbox/Evidence/result.md#L1'],
+  apply: true,
+};
+
+test('person reviewer promotes exactly one project knowledge note and marks the draft promoted', async () => {
+  const vault = fixture();
+  try {
+    const { recordId, contentHash } = await saveDraft(vault);
+    const operation = promotionOperation(vault);
+    const result = await operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash }) as {
+      promoted: boolean;
+      path: string;
+      draftContentHash: string;
+      receipt: Record<string, unknown>;
+    };
+    assert.equal(result.promoted, true);
+    assert.equal(result.path, '10-Projects/alpha/knowledge/evidence-first-result.md');
+    assert.equal(result.draftContentHash, contentHash);
+    assert.equal(result.receipt.promoted, true);
+    const notes = readdirSync(join(vault, '10-Projects', 'alpha', 'knowledge')).filter((name) => name.endsWith('.md'));
+    assert.deepEqual(notes, ['evidence-first-result.md']);
+    const note = readFileSync(join(vault, result.path), 'utf8');
+    assert.match(note, /project-id: project\/alpha/u);
+    assert.match(note, /reviewed-by: person:curry/u);
+    assert.match(note, /source-record: 10-Projects\/alpha\/agents\/agent\/research\/records\/draft-1\.json/u);
+    const draft = JSON.parse(readFileSync(join(vault, '10-Projects', 'alpha', 'agents', 'agent', 'research', 'records', 'draft-1.json'), 'utf8')) as { reviewStatus: string; promotionReceipt: Record<string, unknown> };
+    assert.equal(draft.reviewStatus, 'promoted');
+    assert.equal(draft.promotionReceipt.fingerprint, result.receipt.fingerprint);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('exact semantic replay returns the original receipt without duplicating content', async () => {
+  const vault = fixture();
+  try {
+    const { recordId, contentHash } = await saveDraft(vault);
+    const operation = promotionOperation(vault);
+    const input = { ...basePromotion, recordId, expectedContentHash: contentHash };
+    const first = await operation.handler(context(vault), input) as Record<string, unknown>;
+    const notePath = join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md');
+    const firstContent = readFileSync(notePath, 'utf8');
+    const firstNoteCount = readdirSync(join(vault, '10-Projects', 'alpha', 'knowledge')).filter((name) => name.endsWith('.md')).length;
+    const second = await operation.handler(context(vault), input) as Record<string, unknown>;
+    assert.equal(second.idempotentReplay, true);
+    assert.deepEqual(second.receipt, first.receipt);
+    assert.equal(readFileSync(notePath, 'utf8'), firstContent);
+    assert.equal(readdirSync(join(vault, '10-Projects', 'alpha', 'knowledge')).filter((name) => name.endsWith('.md')).length, firstNoteCount);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('promotion rejects agent reviewers, stale hashes, missing apply, invalid citations, unsafe IDs, and changed replay inputs', async () => {
+  const vault = fixture();
+  try {
+    const { recordId, contentHash } = await saveDraft(vault);
+    const operation = promotionOperation(vault);
+    const invoke = (patch: Record<string, unknown> = {}) => operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash, ...patch });
+    await assert.rejects(() => invoke({ reviewer: 'agent:worker' }), /person/u);
+    await assert.rejects(() => invoke({ expectedContentHash: `sha256:${'0'.repeat(64)}` }), /stale/u);
+    await assert.rejects(() => invoke({ apply: false }), /apply/u);
+    await assert.rejects(() => invoke({ citations: ['../private'] }), /citation/u);
+    await assert.rejects(() => invoke({ recordId: '../escape' }), /safe path segment/u);
+    await assert.rejects(() => invoke({ slug: '../escape' }), /slug/u);
+    await operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash });
+    await assert.rejects(() => invoke({ title: 'Changed title' }), /changed replay/u);
+    await assert.rejects(() => invoke({ reviewer: 'person:other' }), /changed replay/u);
+    await assert.rejects(() => invoke({ citations: ['00-Inbox/Evidence/other.md'] }), /changed replay/u);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('a destination/draft write failure rolls back both mutations and retains only bounded safe receipt data', async () => {
+  const vault = fixture();
+  try {
+    const { recordId, contentHash } = await saveDraft(vault);
+    const draftPath = join(vault, '10-Projects', 'alpha', 'agents', 'agent', 'research', 'records', 'draft-1.json');
+    const before = readFileSync(draftPath, 'utf8');
+    const failingStore = new FailDraftStore(vault);
+    const operation = makeProjectMemoryOps(vault, { store: failingStore }).find((item) => item.name === 'memory.project.knowledge.promote')!;
+    await assert.rejects(() => operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash }), /simulated draft write failure/u);
+    assert.equal(existsSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md')), false);
+    assert.equal(readFileSync(draftPath, 'utf8'), before);
+    assert.equal(JSON.stringify(failingStore.writes).includes(vault), false);
+    assert.equal(JSON.stringify(failingStore.writes).includes('C:\\'), false);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+function fixture(): string {
+  const vault = mkdtempSync(join(tmpdir(), 'llmwiki-project-knowledge-'));
+  mkdirSync(join(vault, 'Projects'), { recursive: true });
+  writeFileSync(join(vault, 'Projects', 'alpha.md'), '---\ntype: project\nentity: project/alpha\nstatus: active\n---\n', 'utf8');
+  return vault;
+}
+
+async function saveDraft(vault: string): Promise<{ recordId: string; contentHash: string }> {
+  const operation = makeProjectMemoryOps(vault).find((item) => item.name === 'memory.research.record.save')!;
+  const result = await operation.handler(context(vault), {
+    project: 'project/alpha',
+    recordId: 'draft-1',
+    question: 'What did the evidence establish?',
+    observations: ['The local path is deterministic.'],
+    decisions: ['Promote only after human review.'],
+    reviewStatus: 'reviewed',
+  });
+  return { recordId: 'draft-1', contentHash: (result as unknown as { record: { contentHash: string } }).record.contentHash };
+}
+
+function promotionOperation(vault: string) {
+  return makeProjectMemoryOps(vault).find((item) => item.name === 'memory.project.knowledge.promote')!;
+}
+
+function context(vaultPath: string): OperationContext {
+  return {
+    vault: { execute: async () => ({}) },
+    adapters: null,
+    config: { vault_path: vaultPath, collaboration: { actor: 'agent', role: 'agent' } },
+    logger: { info() {}, warn() {}, error() {} },
+    dryRun: false,
+  };
+}
+
+class FailDraftStore extends FileVaultStore {
+  readonly writes: string[] = [];
+
+  override writeText(path: string, content: string, options?: { lock?: boolean }): void {
+    this.writes.push(path);
+    if (path.endsWith('/research/records/draft-1.json')) throw new Error('simulated draft write failure');
+    super.writeText(path, content, options);
+  }
+}
