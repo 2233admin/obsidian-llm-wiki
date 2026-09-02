@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  main,
+  parseArgs,
+  readJsonPayload,
+  safeCliError,
+  type CliRuntimeFactory,
+} from "./research-to-work-cli.js";
+
+function fakeRuntime(disposed: { value: boolean }): Awaited<ReturnType<CliRuntimeFactory>> {
+  return {
+    ready: Promise.resolve(),
+    catalog: { invoke: async () => ({}) },
+    dispose: async () => {
+      disposed.value = true;
+    },
+  } as never;
+}
+
+test("parseArgs requires vault and payload/flow options by command", () => {
+  assert.deepEqual(parseArgs(["research-to-work", "start", "--vault", "D:/vault", "--input-file", "input.json"]), {
+    command: "start",
+    vaultPath: "D:\\vault",
+    inputFile: join(process.cwd(), "input.json"),
+  });
+  assert.throws(() => parseArgs(["research-to-work", "start", "--input-file", "input.json"]), /--vault is required/);
+  assert.throws(() => parseArgs(["research-to-work", "inspect", "--vault", "D:/vault"]), /--flow-id is required/);
+  assert.throws(() => parseArgs(["research-to-work", "resume", "--vault", "D:/vault", "--flow-id", "research-to-work/demo/x", "--input-file", "input.json"]), /--input-file is not valid/);
+});
+
+test("readJsonPayload accepts object payloads and rejects non-objects", () => {
+  const directory = mkdtempSync(join(tmpdir(), "research-to-work-cli-payload-"));
+  try {
+    const path = join(directory, "input.json");
+    writeFileSync(path, JSON.stringify({ question: "What changed?" }), "utf8");
+    assert.deepEqual(readJsonPayload(path), { question: "What changed?" });
+    writeFileSync(path, "[]", "utf8");
+    assert.throws(() => readJsonPayload(path), /input JSON must be an object/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("safeCliError redacts secrets and absolute paths", () => {
+  const error = safeCliError(new Error("token=shh at D:/private/vault/note.md"));
+  assert.equal(error.code, -32000);
+  assert.equal(error.message, "token=[REDACTED] at [redacted-path]");
+  assert.doesNotMatch(error.message, /shh|D:\\private/);
+});
+
+test("main emits one JSON success result and disposes the runtime", async () => {
+  const vaultPath = mkdtempSync(join(tmpdir(), "research-to-work-cli-output-"));
+  const flowId = "research-to-work/demo/flow-1";
+  const receiptPath = join(vaultPath, "01-Projects", "demo", "runs", "research-to-work", "flow-1.json");
+  mkdirSync(join(vaultPath, "01-Projects", "demo", "runs", "research-to-work"), { recursive: true });
+  writeFileSync(receiptPath, JSON.stringify({
+    schemaVersion: "research-to-work/v1",
+    flowId,
+    projectId: "project/demo",
+    stage: "awaiting_decision",
+    inputFingerprint: "sha256:input",
+    sourceId: "source-1",
+    sourceRevision: "1",
+    citations: ["Evidence/note.md"],
+    updatedAt: "2026-09-02T00:00:00.000Z",
+  }), "utf8");
+  const disposed = { value: false };
+  let stdout = "";
+  let stderr = "";
+  try {
+    const code = await main(
+      ["research-to-work", "inspect", "--vault", vaultPath, "--flow-id", flowId],
+      {
+        createRuntime: async () => fakeRuntime(disposed),
+        stdout: { write: (value) => { stdout += value; } },
+        stderr: { write: (value) => { stderr += value; } },
+      },
+    );
+    assert.equal(code, 0);
+    assert.equal(stderr, "");
+    const result = JSON.parse(stdout) as Record<string, unknown>;
+    assert.equal(result.flowId, flowId);
+    assert.equal(result.stage, "awaiting_decision");
+    assert.deepEqual(result.citations, ["Evidence/note.md"]);
+    assert.equal(disposed.value, true);
+  } finally {
+    rmSync(vaultPath, { recursive: true, force: true });
+  }
+});
+
+test("main emits a redacted JSON error and exit code one", async () => {
+  let stdout = "";
+  let stderr = "";
+  const code = await main(
+    ["research-to-work", "resume", "--vault", "D:/private/vault", "--flow-id", "research-to-work/demo/flow"],
+    {
+      createRuntime: async () => {
+        throw new Error("authorization=secret-token at D:/private/vault");
+      },
+      stdout: { write: (value) => { stdout += value; } },
+      stderr: { write: (value) => { stderr += value; } },
+    },
+  );
+  assert.equal(code, 1);
+  assert.equal(stdout, "");
+  const result = JSON.parse(stderr) as { code: number; message: string };
+  assert.equal(result.code, -32000);
+  assert.doesNotMatch(result.message, /secret-token|D:\\private/);
+});
+
+test("package metadata publishes the workflow bin and bundle", () => {
+  const packageJson = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
+    bin: Record<string, string>;
+    files: string[];
+    scripts: Record<string, string>;
+  };
+  assert.equal(packageJson.bin["llmwiki-workflow"], "research-to-work-cli.js");
+  assert.ok(packageJson.files.includes("research-to-work-cli.js"));
+  assert.match(packageJson.scripts["bundle:research-to-work"], /dist\/scripts\/research-to-work-cli\.js/);
+  assert.match(packageJson.scripts.bundle, /bundle:research-to-work/);
+});
