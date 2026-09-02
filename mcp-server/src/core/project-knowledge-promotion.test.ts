@@ -234,19 +234,26 @@ test('promotion receipts preserve HTTP and HTTPS URI titles', async () => {
     }
   }
 });
-test('promotion rejects credential-bearing URI query parameters in titles', async () => {
+test('promotion rejects credential-bearing URI query and fragment values in titles', async () => {
   const vault = fixture();
   try {
     const { recordId, contentHash } = await saveDraft(vault);
-    await assert.rejects(
-      () => promotionOperation(vault).handler(context(vault), {
-        ...basePromotion,
-        recordId,
-        expectedContentHash: contentHash,
-        title: 'Result https://example.com/a?api_key=super-secret-token',
-      }),
-      /credential-bearing URLs/u,
-    );
+    for (const title of [
+      'Result https://example.com/a?api_key=super-secret-token',
+      'Result https://example.com/callback?next=Bearer%20super-secret-token',
+      'Result https://example.com/callback#access_token=super-secret-token',
+      'Result https://example.com/callback#state=eyJabcdefgh.ijklmnop.qrstuvwx',
+    ]) {
+      await assert.rejects(
+        () => promotionOperation(vault).handler(context(vault), {
+          ...basePromotion,
+          recordId,
+          expectedContentHash: contentHash,
+          title,
+        }),
+        /credential-bearing URLs/u,
+      );
+    }
     assert.equal(existsSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md')), false);
   } finally {
     rmSync(vault, { recursive: true, force: true });

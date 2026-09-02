@@ -8661,7 +8661,10 @@ function boundedSourceId(value, label) {
     } catch {
       throw new Error(`Research-to-Work ${label} must be a valid HTTP(S) URL`);
     }
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password || [...parsed.searchParams.entries()].some(([key, value2]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(value2))) {
+    const fragment = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : "";
+    const fragmentParams = new URLSearchParams(fragment);
+    const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()];
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password || params.some(([key, value2]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(value2) || containsSensitiveSelectionValue(`${key}=${value2}`)) || containsSensitiveSelectionValue(fragment)) {
       throw new Error(`Research-to-Work ${label} must be a credential-free HTTP(S) URL`);
     }
     const canonical2 = parsed.toString();
@@ -22242,6 +22245,9 @@ function isSensitivePromotionQueryKey(value) {
   const compact = value.normalize("NFKC").trim().toLowerCase().replace(/[^a-z0-9]/gu, "");
   return /^(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|session(?:id|token)?|oauth(?:token|code)?|auth(?:entication|orization)?|bearer|password|passwd|secret|token|jwt|cookie|credential|privatekey|signature|sig)$/u.test(compact);
 }
+function containsSensitivePromotionValue(value) {
+  return /(?:^|\s)(?:bearer|basic)\s+\S+/iu.test(value) || /(?:^|[?&\s{,])(?:api[-_]?(?:key|token|secret)|access[-_]?(?:key|token)|refresh[-_]?token|client[-_]?secret|aws[-_]?(?:secret[-_]?access[-_]?key|access[-_]?key[-_]?id|session[-_]?token)|session[-_]?token|oauth[-_]?token|password|passwd|secret|token|authorization|cookie|credentials?|private[-_]?key|github[-_]?token|openai[-_]?api[-_]?key|jwt|basic[-_]?auth)[:=][^&\s,}]+/iu.test(value) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/u.test(value) || /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u.test(value) || /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/u.test(value) || /\b(?:sk|gh[pousr]|github_pat|npm|pypi)[-_][A-Za-z0-9_-]{8,}\b/u.test(value) || /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/u.test(value) || /\bAIza[0-9A-Za-z_-]{20,}\b/u.test(value) || /(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|sessiontoken|oauthtoken|password|passwd|secret|token|authorization|cookie|credentials?|privatekey|githubtoken|openaapikey|jwt|basicauth)[:=][A-Za-z0-9._~+/-]+/iu.test(value.replace(/[^A-Za-z0-9:=]/gu, ""));
+}
 function assertSafePromotionUri(uri) {
   let parsed;
   try {
@@ -22249,7 +22255,10 @@ function assertSafePromotionUri(uri) {
   } catch {
     return;
   }
-  if (parsed.username || parsed.password || [...parsed.searchParams.keys()].some(isSensitivePromotionQueryKey)) {
+  const fragment = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : "";
+  const fragmentParams = new URLSearchParams(fragment);
+  const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()];
+  if (parsed.username || parsed.password || params.some(([key, value]) => isSensitivePromotionQueryKey(key) || containsSensitivePromotionValue(value) || containsSensitivePromotionValue(`${key}=${value}`)) || containsSensitivePromotionValue(fragment)) {
     throw badRequest("title must not contain credential-bearing URLs");
   }
 }

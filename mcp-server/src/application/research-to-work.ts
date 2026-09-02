@@ -727,7 +727,16 @@ function boundedSourceId(value: unknown, label: string): string {
     } catch {
       throw new Error(`Research-to-Work ${label} must be a valid HTTP(S) URL`);
     }
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password || [...parsed.searchParams.entries()].some(([key, value]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(value))) {
+    const fragment = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : '';
+    const fragmentParams = new URLSearchParams(fragment);
+    const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()];
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+      || parsed.username
+      || parsed.password
+      || params.some(([key, value]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(value) || containsSensitiveSelectionValue(`${key}=${value}`))
+      || containsSensitiveSelectionValue(fragment)
+    ) {
       throw new Error(`Research-to-Work ${label} must be a credential-free HTTP(S) URL`);
     }
     const canonical = parsed.toString();
