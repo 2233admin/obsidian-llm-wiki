@@ -516,19 +516,23 @@ function promotionTitle(value: unknown): string {
 
 function redactPromotionText(value: string): string {
   let sanitized = value.replace(
-    /(^|[^\p{L}\p{N}_])file:\/\/[^\s"'`),\]}]+/gu,
+    /(^|[^\p{L}\p{N}_])file:\/\/[^\s"'`),\]}]*/gu,
     '$1[redacted-path]',
   );
   sanitized = sanitized.replace(
-    /(^|[^\p{L}\p{N}_])[A-Za-z]:[\\/][^\s"'`),\]}]+/gu,
+    /(^|[^\p{L}\p{N}_])[A-Za-z]:[\\/][^\s"'`),\]}]*/gu,
     '$1[redacted-path]',
   );
   sanitized = sanitized.replace(
-    /(^|[^\p{L}\p{N}_])\\\\[^\\/\s"'`),\]}]+[\\/][^\s"'`),\]}]+/gu,
+    /(^|[^\p{L}\p{N}_])\\\\[^\\/\s"'`),\]}]*[\\/][^\s"'`),\]}]*/gu,
     '$1[redacted-path]',
   );
   sanitized = sanitized.replace(
-    /(^|[^\p{L}\p{N}_])\/\/[^\s"'`),\]}]+/gu,
+    /(^|[^\p{L}\p{N}_])\\\\(?=$|[\s"'`),\]}])/gu,
+    '$1[redacted-path]',
+  );
+  sanitized = sanitized.replace(
+    /(^|[^\p{L}\p{N}_])\/\/[^\s"'`),\]}]*/gu,
     (match: string, prefix: string, offset: number, source: string) => (
       /https?:$/iu.test(source.slice(0, offset + prefix.length))
         ? match
@@ -536,7 +540,7 @@ function redactPromotionText(value: string): string {
     ),
   );
   return sanitized.replace(
-    /(^|[^\p{L}\p{N}_/])\/(?!\/)[^\s"'`),\]}]+/gu,
+    /(^|[^\p{L}\p{N}_/])\/(?!\/)[^\s"'`),\]}]*/gu,
     '$1[redacted-path]',
   );
 }

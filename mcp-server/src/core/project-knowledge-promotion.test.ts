@@ -107,7 +107,10 @@ test('a destination/draft write failure rolls back both mutations and retains on
 test('promotion receipts redact non-URI absolute paths in titles', async () => {
   for (const [title, expectedTitle, leaked] of [
     ['Result C:\\Users\\secret', 'Result [redacted-path]', 'Users\\\\secret'],
-    ['Result /workspace/private', 'Result [redacted-path]', '/workspace/private'],
+    ['Result C:/', 'Result [redacted-path]', 'C:/'],
+    ['Result C:\\', 'Result [redacted-path]', 'C:\\\\'],
+    ['Result /', 'Result [redacted-path]', 'Result /'],
+    ['Result file:///', 'Result [redacted-path]', 'file:///'],
     ['Result //server/share/secret', 'Result [redacted-path]', '//server/share/secret'],
   ] as const) {
     const vault = fixture();
