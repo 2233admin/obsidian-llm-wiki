@@ -8208,8 +8208,27 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
           throw new Error("Research-to-Work alias marker identity is invalid");
         }
         const targetPath = receiptPath(vaultPath2, projectSlug5, marker.targetFlowId);
-        if (!existsSync(targetPath))
+        if (!existsSync(targetPath)) {
+          if (existsSync(sourcePath)) {
+            const source = parseReceipt(JSON.parse(readFileSync(sourcePath, "utf8")), canonicalProjectId4);
+            if (source.inputFingerprint !== expectedInputFingerprint || source.stage !== "awaiting_decision" && !(source.stage === "failed" && source.failedStage === "awaiting_decision")) {
+              throw new Error("Research-to-Work provisional receipt changed; reconciliation is rejected");
+            }
+            if (source.stage === "awaiting_decision") {
+              atomicJson(markerPath, { flowId, expectedInputFingerprint, targetFlowId: marker.targetFlowId, targetInputFingerprint: marker.targetInputFingerprint });
+              atomicJson(sourcePath, {
+                ...source,
+                stage: "failed",
+                failedStage: "awaiting_decision",
+                lastOperation: "alias-recovery-pending-target",
+                updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+              });
+            }
+          } else {
+            rmSync(markerPath, { force: true });
+          }
           return void 0;
+        }
         const target = parseReceipt(JSON.parse(readFileSync(targetPath, "utf8")), canonicalProjectId4);
         if (target.inputFingerprint !== marker.targetInputFingerprint) {
           throw new Error("Research-to-Work alias target changed; reconciliation is rejected");
@@ -8375,7 +8394,7 @@ function assertSafeSelection(value, path4 = "selection") {
   }
 }
 function containsSensitiveSelectionValue(value) {
-  return /(?:^|\s)(?:bearer|basic)\s+\S+/iu.test(value) || /(?:^|[?&\s])(?:api[-_]?key|access[-_]?key(?:id)?|access[-_]?token|refresh[-_]?token|client[-_]?secret|aws[-_]?secret[-_]?access[-_]?key|session[-_]?token|oauth[-_]?token|password|passwd|secret|authorization|cookie)=[^&\s]+/iu.test(value) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/u.test(value) || /\b(?:AKIA[0-9A-Z]{16}|(?:sk|gh[pousr]|github_pat|npm|pypi)[-_][A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/u.test(value);
+  return /(?:^|\s)(?:bearer|basic)\s+\S+/iu.test(value) || /(?:^|[?&\s{,])(?:api[-_]?(?:key|token|secret)|access[-_]?(?:key|token)|refresh[-_]?token|client[-_]?secret|aws[-_]?(?:secret[-_]?access[-_]?key|session[-_]?token)|session[-_]?token|oauth[-_]?token|password|passwd|secret|token|authorization|cookie|credentials?|basic[-_]?auth)[:=][^&\s,}]+/iu.test(value) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/u.test(value) || /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u.test(value) || /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/u.test(value) || /\b(?:sk|gh[pousr]|github_pat|npm|pypi)[-_][A-Za-z0-9_-]{8,}\b/u.test(value) || /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/u.test(value) || /\bAIza[0-9A-Za-z_-]{20,}\b/u.test(value);
 }
 function canonicalSelectionJson(value) {
   if (Array.isArray(value))
