@@ -8224,18 +8224,25 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
         } catch {
           throw new Error("Research-to-Work alias marker is malformed");
         }
-        if (marker.flowId !== flowId || marker.expectedInputFingerprint !== expectedInputFingerprint || marker.targetFlowId === flowId || typeof marker.targetFlowId !== "string" || typeof marker.targetInputFingerprint !== "string") {
+        const canonicalTargetSegment = flowFileSegment(marker.targetFlowId, projectSlug5);
+        const canonicalTargetFlowId = `${RECEIPT_NAMESPACE}/${projectSlug5}/${canonicalTargetSegment}`;
+        const canonicalTargetInputFingerprint = boundedRequiredString(marker.targetInputFingerprint, "alias target fingerprint");
+        if (marker.flowId !== flowId || marker.expectedInputFingerprint !== expectedInputFingerprint || marker.targetFlowId === flowId || marker.targetFlowId !== canonicalTargetFlowId || marker.targetInputFingerprint !== canonicalTargetInputFingerprint) {
           throw new Error("Research-to-Work alias marker identity is invalid");
         }
-        const targetPath = receiptPath(vaultPath2, projectSlug5, marker.targetFlowId);
+        const targetPath = receiptPath(vaultPath2, projectSlug5, canonicalTargetFlowId);
         if (!existsSync(targetPath)) {
+          const failedInputPath2 = `${sourcePath}.failed.input.json`;
           if (existsSync(sourcePath)) {
             const source = parseReceipt(JSON.parse(readFileSync(sourcePath, "utf8")), canonicalProjectId4);
             if (source.flowId !== flowId || source.inputFingerprint !== expectedInputFingerprint || source.stage !== "awaiting_decision" && !(source.stage === "failed" && source.failedStage === "awaiting_decision")) {
               throw new Error("Research-to-Work provisional receipt changed; reconciliation is rejected");
             }
+            if (existsSync(failedInputPath2)) {
+              parseStageInputPayload(JSON.parse(readFileSync(failedInputPath2, "utf8")), flowId, true);
+            }
             if (source.stage === "awaiting_decision") {
-              atomicJson(markerPath, { flowId, expectedInputFingerprint, targetFlowId: marker.targetFlowId, targetInputFingerprint: marker.targetInputFingerprint });
+              atomicJson(markerPath, { flowId, expectedInputFingerprint, targetFlowId: canonicalTargetFlowId, targetInputFingerprint: canonicalTargetInputFingerprint });
               atomicJson(sourcePath, {
                 ...source,
                 stage: "failed",
@@ -8245,24 +8252,34 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
               });
             }
           } else {
-            rmSync(`${sourcePath}.failed.input.json`, { force: true });
+            if (existsSync(failedInputPath2)) {
+              parseStageInputPayload(JSON.parse(readFileSync(failedInputPath2, "utf8")), flowId, false);
+            }
+            rmSync(failedInputPath2, { force: true });
             rmSync(markerPath, { force: true });
           }
           return void 0;
         }
         const target = parseReceipt(JSON.parse(readFileSync(targetPath, "utf8")), canonicalProjectId4);
-        if (target.flowId !== marker.targetFlowId || target.inputFingerprint !== marker.targetInputFingerprint) {
+        if (target.flowId !== canonicalTargetFlowId || target.inputFingerprint !== canonicalTargetInputFingerprint) {
           throw new Error("Research-to-Work alias target changed; reconciliation is rejected");
         }
+        const failedInputPath = `${sourcePath}.failed.input.json`;
         if (existsSync(sourcePath)) {
           const source = parseReceipt(JSON.parse(readFileSync(sourcePath, "utf8")), canonicalProjectId4);
           if (source.flowId !== flowId || source.inputFingerprint !== expectedInputFingerprint || source.stage !== "awaiting_decision" && !(source.stage === "failed" && source.failedStage === "awaiting_decision")) {
             throw new Error("Research-to-Work provisional receipt changed; reconciliation is rejected");
           }
+          if (existsSync(failedInputPath)) {
+            parseStageInputPayload(JSON.parse(readFileSync(failedInputPath, "utf8")), flowId, true);
+          }
           rmSync(sourcePath, { force: true });
-          rmSync(`${sourcePath}.failed.input.json`, { force: true });
+          rmSync(failedInputPath, { force: true });
         } else {
-          rmSync(`${sourcePath}.failed.input.json`, { force: true });
+          if (existsSync(failedInputPath)) {
+            parseStageInputPayload(JSON.parse(readFileSync(failedInputPath, "utf8")), flowId, false);
+          }
+          rmSync(failedInputPath, { force: true });
         }
         rmSync(markerPath, { force: true });
         return target;
@@ -8270,9 +8287,9 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
     },
     writeStageInput(flowId, stage, value) {
       assertSafeSelection(value);
-      const serialized = JSON.stringify(value);
+      const payload = { flowId, value };
+      const serialized = JSON.stringify(payload);
       if (Buffer.byteLength(serialized, "utf8") > MAX_STAGE_INPUT_BYTES) {
-        throw new Error("Research-to-Work staged input exceeds its size limit");
       }
       const path4 = `${receiptPath(vaultPath2, projectSlug5, flowId)}.${stage}.input.json`;
       const sourcePath = receiptPath(vaultPath2, projectSlug5, flowId);
@@ -8281,9 +8298,13 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
           const current = parseReceipt(JSON.parse(readFileSync(sourcePath, "utf8")), canonicalProjectId4);
           assertRequestedFlowIdentity(current, flowId);
         }
+        if (existsSync(path4)) {
+          const existing = JSON.parse(readFileSync(path4, "utf8"));
+          parseStageInputPayload(existing, flowId, existsSync(sourcePath));
+        }
         if (existsSync(`${sourcePath}.alias.json`))
           throw new Error("Research-to-Work alias reconciliation is in progress");
-        withReceiptLock(path4, () => atomicJson(path4, value));
+        withReceiptLock(path4, () => atomicJson(path4, { flowId, value }));
       });
       return relative(vaultPath2, path4).replaceAll("\\", "/");
     },
@@ -8297,9 +8318,11 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
       if (!existsSync(path4))
         return void 0;
       try {
-        const value = JSON.parse(readFileSync(path4, "utf8"));
-        return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
-      } catch {
+        const persisted = JSON.parse(readFileSync(path4, "utf8"));
+        return parseStageInputPayload(persisted, flowId, existsSync(sourcePath));
+      } catch (error2) {
+        if (error2 instanceof Error && /staged input (?:flow ID|identity)/u.test(error2.message))
+          throw error2;
         return void 0;
       }
     },
@@ -8310,6 +8333,9 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
         if (existsSync(sourcePath)) {
           const current = parseReceipt(JSON.parse(readFileSync(sourcePath, "utf8")), canonicalProjectId4);
           assertRequestedFlowIdentity(current, flowId);
+        }
+        if (existsSync(path4)) {
+          parseStageInputPayload(JSON.parse(readFileSync(path4, "utf8")), flowId, existsSync(sourcePath));
         }
         rmSync(path4, { force: true });
       });
@@ -8562,6 +8588,22 @@ function assertRequestedFlowIdentity(current, requestedFlowId) {
   if (current.flowId !== requestedFlowId) {
     throw new Error("Research-to-Work requested flow ID does not match the receipt identity");
   }
+}
+function parseStageInputPayload(value, flowId, allowLegacy) {
+  if (isRecord(value) && typeof value.flowId === "string" && "value" in value) {
+    if (value.flowId !== flowId)
+      throw new Error("Research-to-Work staged input flow ID does not match the requested flow");
+    if (!isRecord(value.value))
+      return void 0;
+    assertSafeSelection(value.value);
+    return value.value;
+  }
+  if (!allowLegacy)
+    throw new Error("Research-to-Work staged input identity is missing");
+  if (!isRecord(value))
+    return void 0;
+  assertSafeSelection(value);
+  return value;
 }
 function assertSameIdentity(current, next) {
   if (current.flowId !== next.flowId)

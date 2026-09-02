@@ -164,6 +164,28 @@ test('receipt store rejects canonical and fallback flow IDs sharing one path', (
     rmSync(vault, { recursive: true, force: true });
   }
 });
+test('staged sidecars retain exact flow identity after receipt deletion', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-sidecar-identity-'));
+  try {
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    const canonicalFlowId = 'research-to-work/alpha/orphaned';
+    const sidecarPath = join(vault, '01-Projects/alpha/runs/research-to-work/orphaned.json.failed.input.json');
+    store.write(receipt({ flowId: canonicalFlowId }));
+    store.writeStageInput?.(canonicalFlowId, 'failed', { kind: 'recovery' });
+    rmSync(join(vault, '01-Projects/alpha/runs/research-to-work/orphaned.json'), { force: true });
+    assert.deepEqual(store.readStageInput?.(canonicalFlowId, 'failed'), { kind: 'recovery' });
+    for (const operation of [
+      () => store.readStageInput?.('orphaned', 'failed'),
+      () => store.writeStageInput?.('orphaned', 'failed', { kind: 'wrong-flow' }),
+      () => store.clearStageInput?.('orphaned', 'failed'),
+    ]) {
+      assert.throws(operation, /staged input flow ID/u);
+    }
+    assert.equal(existsSync(sidecarPath), true);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
 test('receipt alias markers recover an interrupted provisional-to-canonical rename', () => {
   const vault = mkdtempSync(join(tmpdir(), 'research-to-work-alias-recovery-'));
   try {
@@ -184,6 +206,24 @@ test('receipt alias markers recover an interrupted provisional-to-canonical rena
       /target flow ID must be canonical/u,
     );
     assert.equal(store.read(provisional.flowId)?.flowId, provisional.flowId);
+    store.prepareAlias?.(provisional.flowId, provisional.inputFingerprint, canonical.flowId, canonical.inputFingerprint);
+    const markerPath = join(vault, '01-Projects/alpha/runs/research-to-work/provisional.json.alias.json');
+    const marker = JSON.parse(readFileSync(markerPath, 'utf8')) as Record<string, unknown>;
+    marker.targetInputFingerprint = ` ${canonical.inputFingerprint} `;
+    writeFileSync(markerPath, JSON.stringify(marker), 'utf8');
+    assert.throws(
+      () => store.recoverAlias?.(provisional.flowId, provisional.inputFingerprint),
+      /marker identity/u,
+    );
+    assert.equal(store.read(provisional.flowId)?.stage, 'awaiting_decision');
+    assert.equal((JSON.parse(readFileSync(markerPath, 'utf8')) as Record<string, unknown>).targetInputFingerprint, ` ${canonical.inputFingerprint} `);
+    marker.targetFlowId = 'canonical';
+    writeFileSync(markerPath, JSON.stringify(marker), 'utf8');
+    assert.throws(
+      () => store.recoverAlias?.(provisional.flowId, provisional.inputFingerprint),
+      /marker identity/u,
+    );
+    assert.equal(store.read(provisional.flowId)?.stage, 'awaiting_decision');
     store.prepareAlias?.(provisional.flowId, provisional.inputFingerprint, canonical.flowId, canonical.inputFingerprint);
     assert.equal(store.recoverAlias?.(provisional.flowId, provisional.inputFingerprint), undefined);
     assert.equal(store.read(provisional.flowId)?.stage, 'failed');
