@@ -8182,8 +8182,12 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
         assertRequestedFlowIdentity(current, flowId);
         if (current.inputFingerprint !== expectedInputFingerprint || current.stage !== "awaiting_decision" && !(current.stage === "failed" && current.failedStage === "awaiting_decision"))
           return false;
+        const failedInputPath = `${path4}.failed.input.json`;
+        if (existsSync(failedInputPath)) {
+          parseStageInputPayload(JSON.parse(readFileSync(failedInputPath, "utf8")), flowId, false);
+        }
         rmSync(path4, { force: true });
-        rmSync(`${path4}.failed.input.json`, { force: true });
+        rmSync(failedInputPath, { force: true });
         return true;
       });
     },
@@ -8239,7 +8243,7 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
               throw new Error("Research-to-Work provisional receipt changed; reconciliation is rejected");
             }
             if (existsSync(failedInputPath2)) {
-              parseStageInputPayload(JSON.parse(readFileSync(failedInputPath2, "utf8")), flowId, true);
+              parseStageInputPayload(JSON.parse(readFileSync(failedInputPath2, "utf8")), flowId, false);
             }
             if (source.stage === "awaiting_decision") {
               atomicJson(markerPath, { flowId, expectedInputFingerprint, targetFlowId: canonicalTargetFlowId, targetInputFingerprint: canonicalTargetInputFingerprint });
@@ -8271,7 +8275,7 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
             throw new Error("Research-to-Work provisional receipt changed; reconciliation is rejected");
           }
           if (existsSync(failedInputPath)) {
-            parseStageInputPayload(JSON.parse(readFileSync(failedInputPath, "utf8")), flowId, true);
+            parseStageInputPayload(JSON.parse(readFileSync(failedInputPath, "utf8")), flowId, false);
           }
           rmSync(sourcePath, { force: true });
           rmSync(failedInputPath, { force: true });
@@ -8290,17 +8294,21 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
       const payload = { flowId, value };
       const serialized = JSON.stringify(payload);
       if (Buffer.byteLength(serialized, "utf8") > MAX_STAGE_INPUT_BYTES) {
+        throw new Error("Research-to-Work staged input exceeds its size limit");
       }
       const path4 = `${receiptPath(vaultPath2, projectSlug5, flowId)}.${stage}.input.json`;
       const sourcePath = receiptPath(vaultPath2, projectSlug5, flowId);
       withReceiptLock(`${sourcePath}.flow`, () => {
-        if (existsSync(sourcePath)) {
+        const sourceExists = existsSync(sourcePath);
+        if (sourceExists) {
           const current = parseReceipt(JSON.parse(readFileSync(sourcePath, "utf8")), canonicalProjectId4);
           assertRequestedFlowIdentity(current, flowId);
+        } else {
+          assertCanonicalStageFlowId(flowId, projectSlug5);
         }
         if (existsSync(path4)) {
           const existing = JSON.parse(readFileSync(path4, "utf8"));
-          parseStageInputPayload(existing, flowId, existsSync(sourcePath));
+          parseStageInputPayload(existing, flowId, sourceExists);
         }
         if (existsSync(`${sourcePath}.alias.json`))
           throw new Error("Research-to-Work alias reconciliation is in progress");
@@ -8311,17 +8319,20 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
     readStageInput(flowId, stage) {
       const path4 = `${receiptPath(vaultPath2, projectSlug5, flowId)}.${stage}.input.json`;
       const sourcePath = receiptPath(vaultPath2, projectSlug5, flowId);
-      if (existsSync(sourcePath)) {
+      const sourceExists = existsSync(sourcePath);
+      if (sourceExists) {
         const current = parseReceipt(JSON.parse(readFileSync(sourcePath, "utf8")), canonicalProjectId4);
         assertRequestedFlowIdentity(current, flowId);
+      } else {
+        assertCanonicalStageFlowId(flowId, projectSlug5);
       }
       if (!existsSync(path4))
         return void 0;
       try {
         const persisted = JSON.parse(readFileSync(path4, "utf8"));
-        return parseStageInputPayload(persisted, flowId, existsSync(sourcePath));
+        return parseStageInputPayload(persisted, flowId, sourceExists);
       } catch (error2) {
-        if (error2 instanceof Error && /staged input (?:flow ID|identity)/u.test(error2.message))
+        if (error2 instanceof Error && /staged input (?:flow ID|identity|envelope)/u.test(error2.message))
           throw error2;
         return void 0;
       }
@@ -8330,12 +8341,15 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
       const path4 = `${receiptPath(vaultPath2, projectSlug5, flowId)}.${stage}.input.json`;
       const sourcePath = receiptPath(vaultPath2, projectSlug5, flowId);
       withReceiptLock(`${sourcePath}.flow`, () => {
-        if (existsSync(sourcePath)) {
+        const sourceExists = existsSync(sourcePath);
+        if (sourceExists) {
           const current = parseReceipt(JSON.parse(readFileSync(sourcePath, "utf8")), canonicalProjectId4);
           assertRequestedFlowIdentity(current, flowId);
+        } else {
+          assertCanonicalStageFlowId(flowId, projectSlug5);
         }
         if (existsSync(path4)) {
-          parseStageInputPayload(JSON.parse(readFileSync(path4, "utf8")), flowId, existsSync(sourcePath));
+          parseStageInputPayload(JSON.parse(readFileSync(path4, "utf8")), flowId, sourceExists);
         }
         rmSync(path4, { force: true });
       });
@@ -8590,7 +8604,10 @@ function assertRequestedFlowIdentity(current, requestedFlowId) {
   }
 }
 function parseStageInputPayload(value, flowId, allowLegacy) {
-  if (isRecord(value) && typeof value.flowId === "string" && "value" in value) {
+  if (isRecord(value) && "flowId" in value) {
+    if (typeof value.flowId !== "string" || !("value" in value)) {
+      throw new Error("Research-to-Work staged input envelope is malformed");
+    }
     if (value.flowId !== flowId)
       throw new Error("Research-to-Work staged input flow ID does not match the requested flow");
     if (!isRecord(value.value))
@@ -8604,6 +8621,12 @@ function parseStageInputPayload(value, flowId, allowLegacy) {
     return void 0;
   assertSafeSelection(value);
   return value;
+}
+function assertCanonicalStageFlowId(flowId, projectSlug5) {
+  const canonical2 = `${RECEIPT_NAMESPACE}/${projectSlug5}/${flowFileSegment(flowId, projectSlug5)}`;
+  if (flowId !== canonical2) {
+    throw new Error("Research-to-Work staged input requires a canonical flow ID when its receipt is absent");
+  }
 }
 function assertSameIdentity(current, next) {
   if (current.flowId !== next.flowId)

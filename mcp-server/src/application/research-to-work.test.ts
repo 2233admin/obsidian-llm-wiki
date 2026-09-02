@@ -179,8 +179,14 @@ test('staged sidecars retain exact flow identity after receipt deletion', () => 
       () => store.writeStageInput?.('orphaned', 'failed', { kind: 'wrong-flow' }),
       () => store.clearStageInput?.('orphaned', 'failed'),
     ]) {
-      assert.throws(operation, /staged input flow ID/u);
+      assert.throws(operation, /(?:staged input flow ID|canonical flow ID)/u);
     }
+    assert.equal(existsSync(sidecarPath), true);
+    writeFileSync(sidecarPath, JSON.stringify({ flowId: canonicalFlowId }), 'utf8');
+    assert.throws(
+      () => store.readStageInput?.(canonicalFlowId, 'failed'),
+      /staged input envelope/u,
+    );
     assert.equal(existsSync(sidecarPath), true);
   } finally {
     rmSync(vault, { recursive: true, force: true });
@@ -233,6 +239,16 @@ test('receipt alias markers recover an interrupted provisional-to-canonical rena
       failedStage: undefined,
     }));
     store.prepareAlias?.(provisional.flowId, provisional.inputFingerprint, canonical.flowId, canonical.inputFingerprint);
+    const failedInputPath = join(vault, '01-Projects/alpha/runs/research-to-work/provisional.json.failed.input.json');
+    writeFileSync(failedInputPath, JSON.stringify({ flowId: provisional.flowId }), 'utf8');
+    assert.throws(
+      () => store.recoverAlias?.(provisional.flowId, provisional.inputFingerprint),
+      /staged input envelope/u,
+    );
+    assert.equal(store.read(provisional.flowId)?.stage, 'awaiting_decision');
+    assert.equal(existsSync(markerPath), true);
+    assert.equal(existsSync(failedInputPath), true);
+    rmSync(failedInputPath, { force: true });
     store.write(canonical);
     const recovered = store.recoverAlias?.(provisional.flowId, provisional.inputFingerprint);
     assert.equal(recovered?.flowId, canonical.flowId);
@@ -265,6 +281,19 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
     assert.throws(
       () => store.writeStageInput?.('research-to-work/alpha/staged', 'failed', { token: 'secret' }),
       /sensitive key/u,
+    );
+    assert.throws(
+      () => store.writeStageInput?.('fallback-staged', 'failed', { kind: 'safe' }),
+      /canonical flow ID/u,
+    );
+    const oversizedFlowId = 'research-to-work/alpha/oversized-staged';
+    assert.throws(
+      () => store.writeStageInput?.(oversizedFlowId, 'failed', { body: 'x'.repeat(40_000) }),
+      /staged input exceeds/u,
+    );
+    assert.equal(
+      existsSync(join(vault, '01-Projects/alpha/runs/research-to-work/oversized-staged.json.failed.input.json')),
+      false,
     );
     assert.throws(() => store.write(receipt({ evidencePath: 'C:\\absolute\\local\\path' })), /path/u);
 
