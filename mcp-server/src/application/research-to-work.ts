@@ -663,6 +663,13 @@ export function createResearchToWorkCoordinator(
       throw new Error('Verification fingerprint is stale');
     }
     let knowledge = pending?.knowledge ?? (input.knowledge ? asRecord(input.knowledge) : {});
+    if (!resumeMode) {
+      if (pendingVerifications.size >= 64) {
+        const oldest = pendingVerifications.keys().next().value;
+        if (typeof oldest === 'string') pendingVerifications.delete(oldest);
+      }
+      pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge: boundedKnowledge(knowledge) });
+    }
     try {
       const stored = receiptStore.update(flowId, 'awaiting_verification', (item) => ({
         ...item,
@@ -720,11 +727,6 @@ export function createResearchToWorkCoordinator(
           lastOperation: 'workflow.agent.leave',
           updatedAt: new Date().toISOString(),
         }));
-        if (pendingVerifications.size >= 64) {
-          const oldest = pendingVerifications.keys().next().value;
-          if (typeof oldest === 'string') pendingVerifications.delete(oldest);
-        }
-        pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge: boundedKnowledge(knowledge) });
       }
       const latest = receiptStore.read(flowId)!;
       const recordId = `research-to-work-${latest.flowId.split('/').at(-1)!}`;
@@ -765,6 +767,7 @@ export function createResearchToWorkCoordinator(
     if (!/^person:[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(input.reviewer)) throw new Error('Promotion reviewer must be person:<name>');
     const title = requiredInputText(input.title, 'promotion title');
     const slug = requiredInputText(input.slug, 'promotion slug');
+    if (!SAFE_FLOW_SEGMENT_RE.test(slug)) throw new Error('Promotion slug must be a safe relative slug');
     if (awaiting.promotionReviewer && awaiting.promotionReviewer !== input.reviewer) throw new Error('Promotion reviewer replay input changed');
     if (awaiting.promotionTitleFingerprint && awaiting.promotionTitleFingerprint !== sha256(title)) throw new Error('Promotion title replay input changed');
     if (awaiting.promotionSlug && awaiting.promotionSlug !== slug) throw new Error('Promotion slug replay input changed');

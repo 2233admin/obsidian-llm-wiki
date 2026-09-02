@@ -372,6 +372,13 @@ test('coordinator promote rejects stale drafts and non-person reviewers before o
       expectedContentHash: 'sha256:stale',
     }), /stale|hash|fingerprint/u);
     assert.equal(catalog.calls.length, 0);
+    await assert.rejects(() => coordinator.promote(flowId, {
+      reviewer: 'person:curry',
+      title: 'Acceptance result',
+      slug: '../escape',
+      expectedContentHash: 'sha256:draft',
+    }), /safe relative slug/u);
+    assert.equal(store.read(flowId)?.promotionSlug, undefined);
     const promoted = await coordinator.promote(flowId, {
       reviewer: 'person:curry',
       title: 'Acceptance result',
@@ -435,7 +442,7 @@ test('resume dispatches the first incomplete manual-work stage and inspects prom
   }
 });
 
-test('verify resume saves only a missing draft after a receipted leave', async () => {
+test('verify resume preserves staged input when leave was already receipted', async () => {
   const vault = mkdtempSync(join(tmpdir(), 'research-to-work-partial-'));
   try {
     const store = createResearchToWorkReceiptStore(vault, 'alpha');
@@ -448,6 +455,7 @@ test('verify resume saves only a missing draft after a receipted leave', async (
       agentId: 'codex',
       evidencePath: '00-Inbox/Evidence/source-1.md',
       citations: ['00-Inbox/Evidence/source-1.md#L1'],
+      leaveReceiptFingerprint: 'sha256:leave-existing',
     }));
     const saveParams: Record<string, unknown>[] = [];
     let saves = 0;
@@ -471,7 +479,7 @@ test('verify resume saves only a missing draft after a receipted leave', async (
     const resumed = await coordinator.resume(flowId);
     assert.equal(resumed.stage, 'awaiting_promotion');
     assert.deepEqual(saveParams[0]?.observations, saveParams[1]?.observations);
-    assert.equal(catalog.calls.filter((call) => call.operation === 'workflow.agent.leave').length, 1);
+    assert.equal(catalog.calls.filter((call) => call.operation === 'workflow.agent.leave').length, 0);
     assert.equal(saves, 2);
     const serialized = JSON.stringify(store.read(flowId));
     assert.equal(serialized.includes('secret verification summary'), false);
