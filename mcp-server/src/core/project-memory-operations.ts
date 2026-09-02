@@ -634,6 +634,23 @@ function containsSensitivePromotionValue(value: string): boolean {
     || /\bAIza[0-9A-Za-z_-]{20,}\b/u.test(value)
     || /(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|sessiontoken|oauthtoken|password|passwd|secret|token|authorization|cookie|credentials?|privatekey|githubtoken|openaapikey|jwt|basicauth)[:=][A-Za-z0-9._~+/-]+/iu.test(value.replace(/[^A-Za-z0-9:=]/gu, ''));
 }
+function decodePromotionUriComponent(value: string): string {
+  let current = value;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!current.includes('%')) return current;
+    if (/%(?![0-9a-f]{2})/iu.test(current)) throw badRequest('title must not contain malformed URI encoding');
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      throw badRequest('title must not contain malformed URI encoding');
+    }
+    if (decoded === current) return current;
+    current = decoded;
+  }
+  if (current.includes('%')) throw badRequest('title URI encoding is too deeply nested');
+  return current;
+}
 
 function assertSafePromotionUri(uri: string): void {
   let parsed: URL;
@@ -643,13 +660,15 @@ function assertSafePromotionUri(uri: string): void {
     return;
   }
   const fragment = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : '';
-  const fragmentParams = new URLSearchParams(fragment);
-  const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()];
+  const decodedFragment = decodePromotionUriComponent(fragment);
+  const fragmentParams = new URLSearchParams(decodedFragment);
+  const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()]
+    .map(([key, entryValue]) => [decodePromotionUriComponent(key), decodePromotionUriComponent(entryValue)] as const);
   if (
     parsed.username
     || parsed.password
-    || params.some(([key, value]) => isSensitivePromotionQueryKey(key) || containsSensitivePromotionValue(value) || containsSensitivePromotionValue(`${key}=${value}`))
-    || containsSensitivePromotionValue(fragment)
+    || params.some(([key, entryValue]) => isSensitivePromotionQueryKey(key) || containsSensitivePromotionValue(entryValue) || containsSensitivePromotionValue(`${key}=${entryValue}`))
+    || containsSensitivePromotionValue(decodedFragment)
   ) {
     throw badRequest('title must not contain credential-bearing URLs');
   }

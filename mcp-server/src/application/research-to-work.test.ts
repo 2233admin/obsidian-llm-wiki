@@ -413,6 +413,16 @@ test('start rejects credential-bearing URL queries and conflicting source descri
       () => coordinator.start(startInput({ sourceId: 'https://example.com/callback#access_token=super-secret-token' })),
       /credential-free/u,
     );
+    for (const sourceId of [
+      'https://example.com/callback#state=Bearer%2520abc123',
+      'https://example.com/callback#state=token%253Dsecret',
+      'https://example.com/callback#state=eyJabcdefgh%252Eijklmnop%252Eqrstuvwx',
+    ]) {
+      await assert.rejects(
+        () => coordinator.start(startInput({ sourceId })),
+        /credential-free/u,
+      );
+    }
     assert.equal(catalog.calls.length, 0);
     assert.equal(readdirSync(credentialVault).length, 0);
   } finally {

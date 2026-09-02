@@ -728,14 +728,16 @@ function boundedSourceId(value: unknown, label: string): string {
       throw new Error(`Research-to-Work ${label} must be a valid HTTP(S) URL`);
     }
     const fragment = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : '';
-    const fragmentParams = new URLSearchParams(fragment);
-    const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()];
+    const decodedFragment = decodeUriComponentBounded(fragment);
+    const fragmentParams = new URLSearchParams(decodedFragment);
+    const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()]
+      .map(([key, entryValue]) => [decodeUriComponentBounded(key), decodeUriComponentBounded(entryValue)] as const);
     if (
       (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
       || parsed.username
       || parsed.password
-      || params.some(([key, value]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(value) || containsSensitiveSelectionValue(`${key}=${value}`))
-      || containsSensitiveSelectionValue(fragment)
+      || params.some(([key, entryValue]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(entryValue) || containsSensitiveSelectionValue(`${key}=${entryValue}`))
+      || containsSensitiveSelectionValue(decodedFragment)
     ) {
       throw new Error(`Research-to-Work ${label} must be a credential-free HTTP(S) URL`);
     }
@@ -751,6 +753,20 @@ function boundedSourceId(value: unknown, label: string): string {
 function isSensitiveUrlQueryKey(value: string): boolean {
   const compact = value.normalize('NFKC').trim().toLowerCase().replace(/[^a-z0-9]/gu, '');
   return /^(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|session(?:id|token)?|oauth(?:token|code)?|auth(?:entication|orization)?|bearer|password|passwd|secret|token|jwt|cookie|credential|privatekey|signature|sig)$/u.test(compact);
+}
+function decodeUriComponentBounded(value: string): string {
+  let current = value;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!current.includes('%')) return current;
+    if (/%(?![0-9a-f]{2})/iu.test(current)) {
+      throw new Error('Research-to-Work source URL contains malformed percent encoding');
+    }
+    const decoded = decodeURIComponent(current);
+    if (decoded === current) return current;
+    current = decoded;
+  }
+  if (current.includes('%')) throw new Error('Research-to-Work source URL percent encoding is too deeply nested');
+  return current;
 }
 
 function assertSourceDescriptor(

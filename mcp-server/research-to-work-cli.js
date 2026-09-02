@@ -8662,9 +8662,10 @@ function boundedSourceId(value, label) {
       throw new Error(`Research-to-Work ${label} must be a valid HTTP(S) URL`);
     }
     const fragment = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : "";
-    const fragmentParams = new URLSearchParams(fragment);
-    const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()];
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password || params.some(([key, value2]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(value2) || containsSensitiveSelectionValue(`${key}=${value2}`)) || containsSensitiveSelectionValue(fragment)) {
+    const decodedFragment = decodeUriComponentBounded(fragment);
+    const fragmentParams = new URLSearchParams(decodedFragment);
+    const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()].map(([key, entryValue]) => [decodeUriComponentBounded(key), decodeUriComponentBounded(entryValue)]);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password || params.some(([key, entryValue]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(entryValue) || containsSensitiveSelectionValue(`${key}=${entryValue}`)) || containsSensitiveSelectionValue(decodedFragment)) {
       throw new Error(`Research-to-Work ${label} must be a credential-free HTTP(S) URL`);
     }
     const canonical2 = parsed.toString();
@@ -8678,6 +8679,23 @@ function boundedSourceId(value, label) {
 function isSensitiveUrlQueryKey(value) {
   const compact = value.normalize("NFKC").trim().toLowerCase().replace(/[^a-z0-9]/gu, "");
   return /^(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|session(?:id|token)?|oauth(?:token|code)?|auth(?:entication|orization)?|bearer|password|passwd|secret|token|jwt|cookie|credential|privatekey|signature|sig)$/u.test(compact);
+}
+function decodeUriComponentBounded(value) {
+  let current = value;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!current.includes("%"))
+      return current;
+    if (/%(?![0-9a-f]{2})/iu.test(current)) {
+      throw new Error("Research-to-Work source URL contains malformed percent encoding");
+    }
+    const decoded = decodeURIComponent(current);
+    if (decoded === current)
+      return current;
+    current = decoded;
+  }
+  if (current.includes("%"))
+    throw new Error("Research-to-Work source URL percent encoding is too deeply nested");
+  return current;
 }
 function assertSourceDescriptor(canonicalSourceId, source, inputType) {
   if (source.inputType !== void 0 && (typeof source.inputType !== "string" || source.inputType.trim() !== inputType)) {
@@ -22248,6 +22266,27 @@ function isSensitivePromotionQueryKey(value) {
 function containsSensitivePromotionValue(value) {
   return /(?:^|\s)(?:bearer|basic)\s+\S+/iu.test(value) || /(?:^|[?&\s{,])(?:api[-_]?(?:key|token|secret)|access[-_]?(?:key|token)|refresh[-_]?token|client[-_]?secret|aws[-_]?(?:secret[-_]?access[-_]?key|access[-_]?key[-_]?id|session[-_]?token)|session[-_]?token|oauth[-_]?token|password|passwd|secret|token|authorization|cookie|credentials?|private[-_]?key|github[-_]?token|openai[-_]?api[-_]?key|jwt|basic[-_]?auth)[:=][^&\s,}]+/iu.test(value) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/u.test(value) || /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u.test(value) || /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/u.test(value) || /\b(?:sk|gh[pousr]|github_pat|npm|pypi)[-_][A-Za-z0-9_-]{8,}\b/u.test(value) || /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/u.test(value) || /\bAIza[0-9A-Za-z_-]{20,}\b/u.test(value) || /(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|sessiontoken|oauthtoken|password|passwd|secret|token|authorization|cookie|credentials?|privatekey|githubtoken|openaapikey|jwt|basicauth)[:=][A-Za-z0-9._~+/-]+/iu.test(value.replace(/[^A-Za-z0-9:=]/gu, ""));
 }
+function decodePromotionUriComponent(value) {
+  let current = value;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!current.includes("%"))
+      return current;
+    if (/%(?![0-9a-f]{2})/iu.test(current))
+      throw badRequest("title must not contain malformed URI encoding");
+    let decoded;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      throw badRequest("title must not contain malformed URI encoding");
+    }
+    if (decoded === current)
+      return current;
+    current = decoded;
+  }
+  if (current.includes("%"))
+    throw badRequest("title URI encoding is too deeply nested");
+  return current;
+}
 function assertSafePromotionUri(uri) {
   let parsed;
   try {
@@ -22256,9 +22295,10 @@ function assertSafePromotionUri(uri) {
     return;
   }
   const fragment = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : "";
-  const fragmentParams = new URLSearchParams(fragment);
-  const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()];
-  if (parsed.username || parsed.password || params.some(([key, value]) => isSensitivePromotionQueryKey(key) || containsSensitivePromotionValue(value) || containsSensitivePromotionValue(`${key}=${value}`)) || containsSensitivePromotionValue(fragment)) {
+  const decodedFragment = decodePromotionUriComponent(fragment);
+  const fragmentParams = new URLSearchParams(decodedFragment);
+  const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()].map(([key, entryValue]) => [decodePromotionUriComponent(key), decodePromotionUriComponent(entryValue)]);
+  if (parsed.username || parsed.password || params.some(([key, entryValue]) => isSensitivePromotionQueryKey(key) || containsSensitivePromotionValue(entryValue) || containsSensitivePromotionValue(`${key}=${entryValue}`)) || containsSensitivePromotionValue(decodedFragment)) {
     throw badRequest("title must not contain credential-bearing URLs");
   }
 }
