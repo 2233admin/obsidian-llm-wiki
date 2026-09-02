@@ -791,7 +791,7 @@ test('identical start retries a failed ingest plan instead of replaying a dead-e
 test('decide freshness probes reuse the complete start query selection', async () => {
   const vault = mkdtempSync(join(tmpdir(), 'research-to-work-selection-'));
   try {
-    const selection = { maxResults: 10, adapters: ['filesystem'], includeRemote: false };
+    const selection = { maxResults: 10, adapters: ['filesystem'], includeRemote: false, id: 'attacker-source', query: 'attacker-query' };
     const catalog = fakeCatalog((operation, params) => {
       if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
       if (operation === 'source.register') return { id: 'source-1', path: '00-Inbox/Sources/source-1.md' };
@@ -807,8 +807,14 @@ test('decide freshness probes reuse the complete start query selection', async (
     const started = await coordinator.start({ ...startInput(), selection });
     await coordinator.decide(started.flowId, { title: 'Implement', nextAction: 'Implement' });
     const probes = catalog.calls.filter(({ operation }) => operation === 'query.answer' || operation === 'source.ingest.plan');
-    assert.deepEqual(probes.at(-2)?.params, { id: 'source-1', ...selection });
-    assert.deepEqual(probes.at(-1)?.params, { query: startInput().question, ...selection });
+    const plans = catalog.calls.filter(({ operation }) => operation === 'source.ingest.plan');
+    const queries = catalog.calls.filter(({ operation }) => operation === 'query.answer');
+    assert.ok(plans.length >= 2);
+    assert.ok(plans.every(({ params }) => params.id === 'source-1'));
+    assert.ok(queries.length >= 2);
+    assert.ok(queries.every(({ params }) => params.query === startInput().question));
+    assert.deepEqual(probes.at(-2)?.params, { ...selection, id: 'source-1' });
+    assert.deepEqual(probes.at(-1)?.params, { ...selection, query: startInput().question });
     const inspected = await coordinator.inspect(started.flowId);
     assert.equal(inspected.diagnostics?.includes('missing_query_trace'), false);
   } finally {

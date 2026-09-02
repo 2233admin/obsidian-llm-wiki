@@ -904,7 +904,7 @@ export function createResearchToWorkCoordinator(
       }
       if (knownSource) {
         const knownSourceId = textId(knownSource.id ?? knownSource.sourceId, 'source ID');
-        const planned = asRecord(await invoke('source.ingest.plan', { id: knownSourceId, ...(canonical.selection ?? {}) }));
+        const planned = asRecord(await invoke('source.ingest.plan', { ...(canonical.selection ?? {}), id: knownSourceId }));
         const planRevision = canonicalSourceRevision(planned.sourceVersion ?? planned.sourceRevision ?? canonical.sourceRevision);
         const canonicalFlowId = deriveResearchToWorkFlowId({ ...canonical, sourceId: knownSourceId, sourceRevision: planRevision });
         const prior = receiptStore.read(canonicalFlowId);
@@ -924,8 +924,8 @@ export function createResearchToWorkCoordinator(
       const registered = asRecord(await invoke('source.register', sourceParams));
       const sourceId = textId(registered.id ?? registered.sourceId ?? canonical.sourceId, 'source ID');
       const planned = asRecord(await invoke('source.ingest.plan', {
-        id: sourceId,
         ...(canonical.selection ?? {}),
+        id: sourceId,
       }));
       if (planned.status !== undefined && planned.status !== 'ready') throw new Error(`Ingest plan is not executable: ${String(planned.status)}`);
       const planRevision = canonicalSourceRevision(planned.sourceVersion ?? planned.sourceRevision ?? canonical.sourceRevision);
@@ -943,8 +943,8 @@ export function createResearchToWorkCoordinator(
         ?? evidencePathFromReceipts(sourceId, verified.receipts ?? run.receipts);
       const evidencePath = relativePath(evidenceCandidate, 'evidence path');
       const query = asRecord(await invoke('query.answer', {
-        query: canonical.question,
         ...(canonical.selection ?? {}),
+        query: canonical.question,
       }));
       const rawCitations = citationPaths(query.citations);
       await validateQueryCitations(catalog, rawCitations, evidencePath);
@@ -1060,11 +1060,11 @@ export function createResearchToWorkCoordinator(
     if (input.queryFingerprint !== undefined && input.queryFingerprint !== current.queryFingerprint) throw new Error('Query fingerprint is stale');
     if (!current.evidencePath || !current.ingestRunId) throw new Error('Research-to-Work evidence provenance is incomplete');
     try {
-      const plan = asRecord(await invoke('source.ingest.plan', { id: current.sourceId, ...(current.querySelection ?? {}) }));
+      const plan = asRecord(await invoke('source.ingest.plan', { ...(current.querySelection ?? {}), id: current.sourceId }));
       const plannedRevision = canonicalSourceRevision(plan.sourceVersion ?? plan.sourceRevision ?? current.sourceRevision);
       if (plannedRevision !== current.sourceRevision) throw new Error('Source revision changed since research; decision capture is rejected');
       if (!current.question) throw new Error('Query basis is unavailable; re-run start before decision capture');
-      const refreshed = asRecord(await invoke('query.answer', { query: current.question, ...(current.querySelection ?? {}) }));
+      const refreshed = asRecord(await invoke('query.answer', { ...(current.querySelection ?? {}), query: current.question }));
       const rawRefreshedCitations = citationPaths(refreshed.citations);
       await validateQueryCitations(catalog, rawRefreshedCitations, current.evidencePath);
       if (!hasEvidenceCitation(rawRefreshedCitations, current.evidencePath)) throw new Error('Current query no longer cites the local Evidence Note');
