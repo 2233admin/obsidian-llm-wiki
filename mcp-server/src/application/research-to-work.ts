@@ -5,9 +5,10 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 import { fingerprintRecoveryValue } from '../project-hub/contract-support.js';
 import type { OperationCatalog } from './runtime.js';
@@ -31,16 +32,22 @@ export interface ResearchToWorkFlowReceipt {
   sourcePath?: string;
   ingestRunId?: string;
   evidencePath?: string;
+  question?: string;
   queryFingerprint?: string;
+  citationBasisFingerprint?: string;
   citations: string[];
   decisionPath?: string;
+  decisionStagingPath?: string;
   workItemId?: string;
   workRunId?: string;
   workRunPath?: string;
+  workStagingPath?: string;
   agentId?: string;
   researchDraftPath?: string;
   draftContentHash?: string;
+  verificationStagingPath?: string;
   promotedKnowledgePath?: string;
+  promotionStagingPath?: string;
   promotionFingerprint?: string;
   promotionReviewer?: string;
   promotionTitleFingerprint?: string;
@@ -121,7 +128,12 @@ export type DecisionInput = ResearchToWorkDecisionInput;
 export type StartWorkInput = ResearchToWorkStartWorkInput;
 export type VerificationInput = ResearchToWorkVerificationInput;
 export type PromotionInput = ResearchToWorkPromotionInput;
-export interface ResearchToWorkFlowReceiptStore {
+export interface ResearchToWorkStageInputStore {
+  writeStageInput?: (flowId: string, stage: ResearchToWorkStage, value: Record<string, unknown>) => string;
+  readStageInput?: (flowId: string, stage: ResearchToWorkStage) => Record<string, unknown> | undefined;
+  clearStageInput?: (flowId: string, stage: ResearchToWorkStage) => void;
+}
+export interface ResearchToWorkFlowReceiptStore extends ResearchToWorkStageInputStore {
   read(flowId: string): ResearchToWorkFlowReceipt | undefined;
   write(receipt: ResearchToWorkFlowReceipt): ResearchToWorkFlowReceipt;
   update(
@@ -139,6 +151,12 @@ export const NEXT_STAGE: Record<ResearchToWorkStage, ResearchToWorkStage[]> = {
   failed: ['awaiting_decision', 'awaiting_work', 'awaiting_verification', 'awaiting_promotion'],
   promoted: [],
 };
+const RECOVERABLE_STAGES: ResearchToWorkStage[] = [
+  'awaiting_decision',
+  'awaiting_work',
+  'awaiting_verification',
+  'awaiting_promotion',
+];
 
 const RECEIPT_ROOT = '01-Projects';
 const RECEIPT_NAMESPACE = 'research-to-work';
@@ -152,8 +170,11 @@ const MAX_PATH_LENGTH = 1024;
 const MAX_CITATIONS = 16;
 const MAX_DIAGNOSTICS = 32;
 const MAX_START_QUESTION_LENGTH = 2048;
+const MAX_STAGE_INPUT_BYTES = 32 * 1024;
+const LOCK_METADATA_NAME = 'owner.json';
 const LOCK_WAIT_MS = 5000;
 const LOCK_POLL_MS = 5;
+const LOCK_TTL_MS = 30_000;
 
 export function createResearchToWorkReceiptStore(
   vaultPath: string,
@@ -210,18 +231,69 @@ export function createResearchToWorkReceiptStore(
         return bounded;
       });
     },
+
+    writeStageInput(flowId, stage, value) {
+      const serialized = JSON.stringify(value);
+      if (Buffer.byteLength(serialized, 'utf8') > MAX_STAGE_INPUT_BYTES) {
+        throw new Error('Research-to-Work staged input exceeds its size limit');
+      }
+      const path = `${receiptPath(vaultPath, projectSlug, flowId)}.${stage}.input.json`;
+      withReceiptLock(path, () => atomicJson(path, value));
+      return relative(vaultPath, path).replaceAll('\\', '/');
+    },
+    readStageInput(flowId, stage) {
+      const path = `${receiptPath(vaultPath, projectSlug, flowId)}.${stage}.input.json`;
+      if (!existsSync(path)) return undefined;
+      try {
+        const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+        return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    clearStageInput(flowId, stage) {
+      rmSync(`${receiptPath(vaultPath, projectSlug, flowId)}.${stage}.input.json`, { force: true });
+    },
   };
 }
 function withReceiptLock<T>(path: string, fn: () => T): T {
   mkdirSync(dirname(path), { recursive: true });
   const lockPath = `${path}.lock`;
+  const owner = `${process.pid}:${randomUUID()}`;
   const started = Date.now();
+  let ownerWritten = false;
   while (true) {
     try {
       mkdirSync(lockPath);
+      writeFileSync(
+        join(lockPath, LOCK_METADATA_NAME),
+        JSON.stringify({ owner, pid: process.pid, acquiredAt: new Date().toISOString(), expiresAt: Date.now() + LOCK_TTL_MS }),
+        { encoding: 'utf8', flag: 'wx' },
+      );
+      ownerWritten = true;
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || Date.now() - started >= LOCK_WAIT_MS) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        rmSync(lockPath, { recursive: true, force: true });
+        throw new Error(`Research-to-Work receipt lock unavailable: ${path}`, { cause: error });
+      }
+      try {
+        const metadata = JSON.parse(readFileSync(join(lockPath, LOCK_METADATA_NAME), 'utf8')) as { owner?: unknown; expiresAt?: unknown };
+        if (typeof metadata.expiresAt === 'number' && metadata.expiresAt <= Date.now()) {
+          rmSync(lockPath, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        try {
+          if (Date.now() - statSync(lockPath).mtimeMs >= LOCK_TTL_MS) {
+            rmSync(lockPath, { recursive: true, force: true });
+            continue;
+          }
+        } catch {
+          continue;
+        }
+      }
+      if (Date.now() - started >= LOCK_WAIT_MS) {
         throw new Error(`Research-to-Work receipt lock unavailable: ${path}`, { cause: error });
       }
       const atomics = new Int32Array(new SharedArrayBuffer(4));
@@ -231,7 +303,14 @@ function withReceiptLock<T>(path: string, fn: () => T): T {
   try {
     return fn();
   } finally {
-    rmSync(lockPath, { recursive: true, force: true });
+    if (ownerWritten) {
+      try {
+        const metadata = JSON.parse(readFileSync(join(lockPath, LOCK_METADATA_NAME), 'utf8')) as { owner?: unknown };
+        if (metadata.owner === owner) rmSync(lockPath, { recursive: true, force: true });
+      } catch {
+        // A crashed or concurrently recovered lock is owned by another process.
+      }
+    }
   }
 }
 
@@ -332,15 +411,16 @@ function normalizeReceipt(
       ? boundedRequiredString(item, field)
       : boundedRequiredId(item, field);
   }
-  for (const field of ['queryFingerprint', 'draftContentHash', 'promotionFingerprint', 'promotionReviewer', 'promotionTitleFingerprint', 'promotionSlug', 'leaveReceiptFingerprint', 'verificationFingerprint', 'lastOperation', 'nextAction'] as const) {
+  for (const field of ['queryFingerprint', 'citationBasisFingerprint', 'draftContentHash', 'promotionFingerprint', 'promotionReviewer', 'promotionTitleFingerprint', 'promotionSlug', 'leaveReceiptFingerprint', 'verificationFingerprint', 'lastOperation', 'nextAction'] as const) {
     const item = value[field];
     if (item !== undefined) bounded[field] = boundedText(item, field, MAX_FIELD_LENGTH);
   }
+  if (value.question !== undefined) bounded.question = boundedText(value.question, 'question', MAX_START_QUESTION_LENGTH);
   if (value.failedStage !== undefined) {
-    if (!Object.keys(NEXT_STAGE).includes(value.failedStage)) throw new Error('Invalid Research-to-Work failed stage');
+    if (!RECOVERABLE_STAGES.includes(value.failedStage)) throw new Error('Invalid Research-to-Work failed stage');
     bounded.failedStage = value.failedStage;
   }
-  for (const field of ['sourcePath', 'evidencePath', 'decisionPath', 'workRunPath', 'researchDraftPath', 'promotedKnowledgePath'] as const) {
+  for (const field of ['sourcePath', 'evidencePath', 'decisionPath', 'workRunPath', 'researchDraftPath', 'promotedKnowledgePath', 'decisionStagingPath', 'workStagingPath', 'verificationStagingPath', 'promotionStagingPath'] as const) {
     const item = value[field];
     if (item !== undefined) bounded[field] = safeRelativePath(item, field);
   }
@@ -508,39 +588,31 @@ export function createResearchToWorkCoordinator(
       if (existing.inputFingerprint !== fingerprintResearchToWorkStartInput(canonical)) throw new Error('Research-to-Work start input fingerprint is stale');
       return replay(existing);
     }
-    const sourceInputType = /^https?:\/\//u.test(canonical.sourceId) ? 'url' : 'vaultPath';
-    if (sourceInputType === 'url' || canonical.sourceId.includes('/') || canonical.sourceId.endsWith('.md')) {
-    const canonicalSourceId = sourceInputType === 'url'
-      ? canonical.sourceId
-      : canonical.sourceId.startsWith('vault:') ? canonical.sourceId : `vault:${canonical.sourceId}`;
-    const deterministicSourceId = `src_${createHash('sha256').update(canonicalSourceId, 'utf8').digest('hex').slice(0, 12)}`;
-    let knownSource: Record<string, unknown> | undefined;
-    try {
-      knownSource = asRecord(await invoke('source.get', { id: deterministicSourceId }));
-    } catch {
-      try {
-        const listed = asRecord(await invoke('source.list', { project: canonical.projectId, inputType: sourceInputType }));
-        const sources = Array.isArray(listed.sources) ? listed.sources : [];
-        knownSource = sources
-          .map((item) => item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : undefined)
-          .find((item) => item?.input === canonical.sourceId || item?.canonical === canonicalSourceId);
-      } catch {
-        knownSource = undefined;
-      }
-    }
-    if (knownSource) {
-      const knownSourceId = textId(knownSource.id ?? knownSource.sourceId, 'source ID');
-      const planned = asRecord(await invoke('source.ingest.plan', {
-        id: knownSourceId,
-        ...(input.selection ?? {}),
-      }));
-      const planRevision = canonicalSourceRevision(planned.sourceVersion ?? planned.sourceRevision ?? canonical.sourceRevision);
-      const prior = receiptStore.read(deriveResearchToWorkFlowId({ ...canonical, sourceId: knownSourceId, sourceRevision: planRevision }));
-      if (prior) return replay(prior);
-    }
-    }
     let resolved: Record<string, unknown>;
     try {
+      const sourceInputType = /^https?:\/\//u.test(canonical.sourceId) ? 'url' : 'vaultPath';
+      const canonicalSourceId = sourceInputType === 'url' ? canonical.sourceId : canonical.sourceId.startsWith('vault:') ? canonical.sourceId : `vault:${canonical.sourceId}`;
+      const deterministicSourceId = `src_${createHash('sha256').update(canonicalSourceId, 'utf8').digest('hex').slice(0, 12)}`;
+      let knownSource: Record<string, unknown> | undefined;
+      try {
+        knownSource = asRecord(await invoke('source.get', { id: deterministicSourceId }));
+      } catch {
+        try {
+          const listed = asRecord(await invoke('source.list', { project: canonical.projectId, inputType: sourceInputType }));
+          const sources = Array.isArray(listed.sources) ? listed.sources : [];
+          knownSource = sources.map((item) => item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : undefined)
+            .find((item) => item?.input === canonical.sourceId || item?.canonical === canonicalSourceId);
+        } catch {
+          knownSource = undefined;
+        }
+      }
+      if (knownSource) {
+        const knownSourceId = textId(knownSource.id ?? knownSource.sourceId, 'source ID');
+        const planned = asRecord(await invoke('source.ingest.plan', { id: knownSourceId, ...(input.selection ?? {}) }));
+        const planRevision = canonicalSourceRevision(planned.sourceVersion ?? planned.sourceRevision ?? canonical.sourceRevision);
+        const prior = receiptStore.read(deriveResearchToWorkFlowId({ ...canonical, sourceId: knownSourceId, sourceRevision: planRevision }));
+        if (prior) return replay(prior);
+      }
       resolved = asRecord(await invoke('project.context.resolve', { project: canonical.projectId }));
       const projectId = canonicalProjectId(resolved, canonical.projectId);
       const sourceInput = input.source ? asRecord(input.source) : {};
@@ -589,9 +661,11 @@ export function createResearchToWorkCoordinator(
         sourceId,
         sourceRevision: planRevision,
         sourcePath: relativePath(registered.path ?? registered.notePath, 'source path'),
+        question: canonical.question,
         ingestRunId: runId,
         evidencePath,
         queryFingerprint: queryFingerprint(query, canonical.question, citations),
+        citationBasisFingerprint: citationBasisFingerprint(citations),
         citations,
         lastOperation: 'query.answer',
         nextAction: 'Capture an explicit decision with decide.',
@@ -653,18 +727,21 @@ export function createResearchToWorkCoordinator(
       nextAction,
     });
     try {
-      if (suppliedRevision !== undefined || input.queryFingerprint !== undefined) {
-        const source = asRecord(await invoke('source.get', { id: current.sourceId }));
-        const ownerRevision = canonicalSourceRevision(source.sourceRevision ?? source.sourceVersion ?? source.revision);
-        if (ownerRevision !== current.sourceRevision) throw new Error('Source revision changed since research; decision capture is rejected');
-        const refreshed = asRecord(await invoke('query.answer', {
-          query: typeof input.question === 'string' ? input.question : current.sourceId,
-        }));
-        const refreshedCitations = citationPaths(refreshed.citations);
-        if (queryFingerprint(refreshed, current.sourceId, refreshedCitations) !== current.queryFingerprint) {
-          throw new Error('Query evidence changed since research; decision capture is rejected');
-        }
-        if (!hasEvidenceCitation(refreshedCitations, current.evidencePath)) throw new Error('Current query no longer cites the local Evidence Note');
+      const plan = asRecord(await invoke('source.ingest.plan', { id: current.sourceId }));
+      const plannedRevision = canonicalSourceRevision(plan.sourceVersion ?? plan.sourceRevision);
+      if (plannedRevision !== current.sourceRevision) throw new Error('Source revision changed since research; decision capture is rejected');
+      if (!current.question) throw new Error('Query basis is unavailable; re-run start before decision capture');
+      const refreshed = asRecord(await invoke('query.answer', { query: current.question }));
+      const refreshedCitations = citationPaths(refreshed.citations);
+      if (
+        queryFingerprint(refreshed, current.question, refreshedCitations) !== current.queryFingerprint
+        || citationBasisFingerprint(refreshedCitations) !== current.citationBasisFingerprint
+      ) throw new Error('Query evidence changed since research; decision capture is rejected');
+      if (!hasEvidenceCitation(refreshedCitations, current.evidencePath)) throw new Error('Current query no longer cites the local Evidence Note');
+      const stagingPath = receiptStore.writeStageInput?.(flowId, 'awaiting_decision', stageDecisionInput(input, title, nextAction));
+      if (stagingPath) {
+        receiptStore.update(flowId, 'awaiting_decision', (item) => ({ ...item, decisionStagingPath: stagingPath, updatedAt: new Date().toISOString() }));
+        current = receiptStore.read(flowId)!;
       }
       let decisionPath = current.decisionPath;
       if (!decisionPath) {
@@ -716,13 +793,15 @@ export function createResearchToWorkCoordinator(
       }
       const updated = receiptStore.update(flowId, 'awaiting_decision', (item) => ({
         ...item,
-        decisionPath: latest.decisionPath,
+        decisionPath,
         workItemId,
+        decisionStagingPath: undefined,
         lastOperation: 'project.issue.create',
         nextAction: 'Start the manual Work Run with startWork.',
         stage: 'awaiting_work',
         updatedAt: new Date().toISOString(),
       }));
+      receiptStore.clearStageInput?.(flowId, 'awaiting_decision');
       return result(updated, issueResult ? { issue: issueResult } : {});
     } catch (error) {
       return fail(flowId, 'awaiting_decision', error);
@@ -733,9 +812,11 @@ export function createResearchToWorkCoordinator(
     const current = receiptStore.read(flowId);
     if (!current) throw new Error(`Research-to-Work receipt not found: ${flowId}`);
     if (current.stage === 'awaiting_verification') return replay(current);
-    const awaiting = requireReceipt(flowId, 'awaiting_work');
-    if (!awaiting.workItemId) throw new Error('Research-to-Work Work Item identity is missing');
     try {
+      const awaiting = requireReceipt(flowId, 'awaiting_work');
+      const stagingPath = receiptStore.writeStageInput?.(flowId, 'awaiting_work', input);
+      if (stagingPath) receiptStore.update(flowId, 'awaiting_work', (item) => ({ ...item, workStagingPath: stagingPath, updatedAt: new Date().toISOString() }));
+      if (!awaiting.workItemId) throw new Error('Research-to-Work Work Item identity is missing');
       const slug = awaiting.workItemId.split('/').at(-1)!;
       const issue = asRecord(await invoke('project.issue.get', { project: awaiting.projectId, slug }));
       const issueView = asRecord(issue.issue ?? issue);
@@ -762,11 +843,13 @@ export function createResearchToWorkCoordinator(
         agentId: textId(started.agent ?? agent, 'agent'),
         workRunId,
         workRunPath: relativePath(started.runPath ?? started.path, 'Work Run path'),
+        workStagingPath: undefined,
         lastOperation: 'workflow.agent.start',
         nextAction: 'Submit explicit verification evidence with verify.',
         stage: 'awaiting_verification',
         updatedAt: new Date().toISOString(),
       }));
+      receiptStore.clearStageInput?.(flowId, 'awaiting_work');
       return result(updated, { handoff: started });
     } catch (error) {
       return fail(flowId, 'awaiting_work', error);
@@ -777,29 +860,40 @@ export function createResearchToWorkCoordinator(
     const current = receiptStore.read(flowId);
     if (!current) throw new Error(`Research-to-Work receipt not found: ${flowId}`);
     if (current.stage === 'awaiting_promotion') return replay(current);
-    const awaiting = requireReceipt(flowId, 'awaiting_verification');
-    if (!awaiting.workItemId || !awaiting.workRunId || !awaiting.agentId) throw new Error('Research-to-Work Work Run provenance is incomplete');
-    const resumeMode = input.resume === true;
-    const pending = resumeMode ? pendingVerifications.get(flowId) : undefined;
-    if (resumeMode && !pending) {
-      throw new Error('Original verification input is unavailable; provide verify summary and evidence again');
-    }
-    const evidence = pending ? [...pending.evidence] : explicitEvidence(input.evidence);
-    const summary = pending ? pending.summary : requiredInputText(input.summary, 'verification summary');
-    const verificationFingerprint = fingerprintRecoveryValue({ summary, evidence });
-    if (!resumeMode && awaiting.verificationFingerprint && awaiting.verificationFingerprint !== verificationFingerprint) {
-      throw new Error('Verification fingerprint is stale');
-    }
-    let knowledge = pending?.knowledge ?? (input.knowledge ? asRecord(input.knowledge) : {});
-    if (!resumeMode) {
-      if (pendingVerifications.size >= 64) {
-        const oldest = pendingVerifications.keys().next().value;
-        if (typeof oldest === 'string') pendingVerifications.delete(oldest);
-      }
-      knowledge = boundedKnowledge(knowledge);
-      pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge });
-    }
     try {
+      const awaiting = requireReceipt(flowId, 'awaiting_verification');
+      const resumeMode = input.resume === true;
+      const pending = resumeMode
+        ? pendingVerifications.get(flowId) ?? (() => {
+          const staged = receiptStore.readStageInput?.(flowId, 'awaiting_verification');
+          if (!staged || typeof staged.summary !== 'string' || !Array.isArray(staged.evidence)) return undefined;
+          return {
+            summary: staged.summary,
+            evidence: staged.evidence.filter((item): item is string => typeof item === 'string'),
+            knowledge: isRecord(staged.knowledge) ? staged.knowledge : {},
+          };
+        })()
+        : undefined;
+      if (resumeMode && !pending) throw new Error('Original verification input is unavailable; provide verify summary and evidence again');
+      const evidence = pending ? [...pending.evidence] : explicitEvidence(input.evidence);
+      const summary = pending ? pending.summary : requiredInputText(input.summary, 'verification summary');
+      const verificationFingerprint = fingerprintRecoveryValue({ summary, evidence });
+      if (!resumeMode && awaiting.verificationFingerprint && awaiting.verificationFingerprint !== verificationFingerprint) {
+        throw new Error('Verification fingerprint is stale');
+      }
+      let knowledge = pending?.knowledge ?? (input.knowledge ? asRecord(input.knowledge) : {});
+      if (!resumeMode) {
+        if (pendingVerifications.size >= 64) {
+          const oldest = pendingVerifications.keys().next().value;
+          if (typeof oldest === 'string') pendingVerifications.delete(oldest);
+        }
+        knowledge = boundedKnowledge(knowledge);
+        pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge });
+      }
+      if (!resumeMode) {
+        const stagingPath = receiptStore.writeStageInput?.(flowId, 'awaiting_verification', { summary, evidence, knowledge });
+        if (stagingPath) receiptStore.update(flowId, 'awaiting_verification', (item) => ({ ...item, verificationStagingPath: stagingPath, updatedAt: new Date().toISOString() }));
+      }
       const stored = receiptStore.update(flowId, 'awaiting_verification', (item) => ({
         ...item,
         ...(item.verificationFingerprint ? {} : { verificationFingerprint }),
@@ -859,16 +953,7 @@ export function createResearchToWorkCoordinator(
       }
       const latest = receiptStore.read(flowId)!;
       const recordId = `research-to-work-${latest.flowId.split('/').at(-1)!}`;
-      const provenance = provenanceChain(latest);
-      const sources = [
-        ...provenance,
-        `source:${latest.sourcePath ?? latest.sourceId}`,
-        `evidence:${latest.evidencePath}`,
-        `query-fingerprint:${latest.queryFingerprint ?? ''}`,
-        `decision-path:${latest.decisionPath ?? ''}`,
-        `work-item-id:${latest.workItemId ?? ''}`,
-        `work-run-id:${latest.workRunId ?? ''}`,
-      ].filter((item) => item.endsWith(':') === false).slice(0, MAX_CITATIONS + 8);
+      const sources = boundedReferences(provenanceChain(latest), evidence);
       const saved = asRecord(await invoke('memory.research.record.save', {
         project: latest.projectId,
         recordId,
@@ -885,11 +970,13 @@ export function createResearchToWorkCoordinator(
         ...item,
         researchDraftPath: relativePath(saved.path, 'research draft path'),
         draftContentHash,
+        verificationStagingPath: undefined,
         lastOperation: 'memory.research.record.save',
         nextAction: 'A person reviewer must call promote.',
         stage: 'awaiting_promotion',
         updatedAt: new Date().toISOString(),
       }));
+      receiptStore.clearStageInput?.(flowId, 'awaiting_verification');
       pendingVerifications.delete(flowId);
       return result(updated, leaveResult ? { leave: leaveResult, draft: saved } : { draft: saved });
     } catch (error) {
@@ -911,11 +998,13 @@ export function createResearchToWorkCoordinator(
     if (awaiting.promotionTitleFingerprint && awaiting.promotionTitleFingerprint !== sha256(title)) throw new Error('Promotion title replay input changed');
     if (awaiting.promotionSlug && awaiting.promotionSlug !== slug) throw new Error('Promotion slug replay input changed');
     try {
+      const stagingPath = receiptStore.writeStageInput?.(flowId, 'awaiting_promotion', { ...input, title, slug });
       const prepared = receiptStore.update(flowId, 'awaiting_promotion', (item) => ({
         ...item,
         promotionReviewer: input.reviewer,
         promotionTitleFingerprint: sha256(title),
         promotionSlug: slug,
+        ...(stagingPath ? { promotionStagingPath: stagingPath } : {}),
         updatedAt: new Date().toISOString(),
       }));
       const promoted = asRecord(await invoke('memory.project.knowledge.promote', {
@@ -925,7 +1014,7 @@ export function createResearchToWorkCoordinator(
         reviewer: prepared.promotionReviewer,
         title,
         slug,
-        citations: prepared.citations,
+        citations: promotionRefs(prepared),
         apply: true,
       }));
       const promotion = asRecord(promoted.receipt);
@@ -933,11 +1022,13 @@ export function createResearchToWorkCoordinator(
         ...item,
         promotedKnowledgePath: relativePath(promoted.path, 'promoted knowledge path'),
         promotionFingerprint: boundedRequiredString(promotion.fingerprint ?? promoted.fingerprint ?? sha256(JSON.stringify(promoted)), 'promotion fingerprint'),
+        promotionStagingPath: undefined,
         lastOperation: 'memory.project.knowledge.promote',
         nextAction: 'Flow promoted; inspect for the replay receipt.',
         stage: 'promoted',
         updatedAt: new Date().toISOString(),
       }));
+      receiptStore.clearStageInput?.(flowId, 'awaiting_promotion');
       return result(updated, { promotion: promoted });
     } catch (error) {
       return fail(flowId, 'awaiting_promotion', error);
@@ -954,9 +1045,14 @@ export function createResearchToWorkCoordinator(
         records[key] = value && typeof value === 'object' && !Array.isArray(value) && typeof params.path === 'string' && (value as Record<string, unknown>).path === undefined
           ? { ...(value as Record<string, unknown>), path: params.path }
           : value;
-      } catch (error) { diagnostics.push(boundedDiagnostic(error)); }
+      } catch (error) {
+        diagnostics.push(`missing_${key}_record`);
+        diagnostics.push(boundedDiagnostic(error));
+      }
     };
     await read('source', 'source.get', { id: current.sourceId });
+    if (current.question) await read('query', 'query.answer', { query: current.question });
+    else diagnostics.push('missing_query_basis');
     if (current.ingestRunId) await read('ingest', 'source.ingest.inspect', { runId: current.ingestRunId });
     if (current.evidencePath) await read('evidence', 'vault.read', { path: current.evidencePath });
     if (current.decisionPath) await read('decision', 'conversation.decision.get', { path: current.decisionPath });
@@ -981,51 +1077,53 @@ export function createResearchToWorkCoordinator(
     const current = receiptStore.read(flowId);
     if (!current) throw new Error(`Research-to-Work receipt not found: ${flowId}`);
     if (current.stage === 'promoted') return inspect(flowId);
+    const failedStage = current.stage === 'failed' ? current.failedStage ?? 'awaiting_decision' : current.stage;
+    const staged = RECOVERABLE_STAGES.includes(failedStage)
+      ? receiptStore.readStageInput?.(flowId, failedStage)
+      : undefined;
+    const hasRecoveryInput = Boolean(staged) || (failedStage === 'awaiting_verification' && pendingVerifications.has(flowId));
+    if (current.stage === 'failed' && !hasRecoveryInput) {
+      return recoveryResult(
+        current,
+        failedStage,
+        failedStage === 'awaiting_decision'
+          ? ['title', 'nextAction']
+          : failedStage === 'awaiting_work'
+            ? ['agent', 'objective']
+            : failedStage === 'awaiting_verification'
+              ? ['summary', 'evidence']
+              : ['expectedContentHash', 'reviewer', 'title', 'slug'],
+        `Original ${failedStage} input is unavailable; provide the required bounded inputs again.`,
+      );
+    }
     if (current.stage === 'failed') {
-      const failedStage = current.failedStage ?? 'awaiting_decision';
-      if (failedStage === 'awaiting_verification' && pendingVerifications.has(flowId)) {
-        receiptStore.update(flowId, 'failed', (item) => ({ ...item, stage: 'awaiting_verification', failedStage: undefined, updatedAt: new Date().toISOString() }));
-        return verify(flowId, { agent: current.agentId, summary: '', evidence: [], resume: true });
-      }
-      return result(current, {
-        recovery: {
-          status: failedStage === 'awaiting_promotion' ? 'inspect_required' : 'input_required',
-          failedStage,
-          required: failedStage === 'awaiting_decision' ? ['title', 'nextAction'] : failedStage === 'awaiting_verification' ? ['summary', 'evidence'] : [],
-          message: current.nextAction ?? `Previous ${failedStage} attempt failed; inspect diagnostics before retrying.`,
-        },
-      });
+      receiptStore.update(flowId, 'failed', (item) => ({ ...item, stage: failedStage, failedStage: undefined, updatedAt: new Date().toISOString() }));
     }
-    if (current.stage === 'awaiting_decision' && current.decisionPath && current.nextAction) {
-      return decide(flowId, { title: current.nextAction, nextAction: current.nextAction });
+    if (failedStage === 'awaiting_decision') {
+      if (!staged) return recoveryResult(current, failedStage, ['title', 'nextAction'], 'Original decision input is unavailable; provide decide title and nextAction again.');
+      return decide(flowId, staged as ResearchToWorkDecisionInput);
     }
-    if (current.stage === 'awaiting_work' && current.workItemId && current.agentId) {
-      return startWork(flowId, { agent: current.agentId, objective: current.nextAction });
+    if (failedStage === 'awaiting_work') {
+      if (!staged) return recoveryResult(current, failedStage, ['agent', 'objective'], 'Original work input is unavailable; provide startWork agent and objective again.');
+      return startWork(flowId, staged as ResearchToWorkStartWorkInput);
     }
-    if (
-      current.stage === 'awaiting_verification'
-      && current.leaveReceiptFingerprint
-      && current.leaveReceiptFingerprint !== 'outcome-unknown'
-      && current.verificationFingerprint
-    ) {
-      if (!pendingVerifications.has(flowId)) {
-        return result(current, {
-          recovery: {
-            status: 'input_required',
-            required: ['summary', 'evidence'],
-            message: 'Leave succeeded but verification draft input is unavailable in this process; provide verify summary and evidence again.',
-          },
-        });
-      }
+    if (failedStage === 'awaiting_verification') {
+      if (!staged && !pendingVerifications.has(flowId)) return recoveryResult(current, failedStage, ['summary', 'evidence'], 'Original verification input is unavailable; provide verify summary and evidence again.');
       return verify(flowId, { agent: current.agentId, summary: '', evidence: [], resume: true });
     }
-    if (current.stage === 'awaiting_promotion') return inspect(flowId);
+    if (failedStage === 'awaiting_promotion') {
+      if (!staged) return recoveryResult(current, failedStage, ['expectedContentHash', 'reviewer', 'title', 'slug'], 'Original promotion input is unavailable; provide promote inputs again.');
+      return promote(flowId, staged as ResearchToWorkPromotionInput);
+    }
     return inspect(flowId);
   };
 
   return { start, decide, startWork, verify, promote, inspect, resume };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
 function asRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Research-to-Work operation returned an invalid object');
   return value as Record<string, unknown>;
@@ -1107,31 +1205,50 @@ function evidencePathFromReceipts(sourceId: string, value: unknown): string | un
 function hasEvidenceCitation(citations: string[], evidencePath: string): boolean {
   return citations.some((citation) => citation === evidencePath || citation.startsWith(`${evidencePath}#`));
 }
-
-function provenanceRefs(receipt: ResearchToWorkFlowReceipt): string[] {
-  return [...new Set([
-    `source:${receipt.sourceId}`,
-    ...(receipt.ingestRunId ? [`ingest:${receipt.ingestRunId}`] : []),
-    ...(receipt.sourcePath ? [receipt.sourcePath] : []),
-    ...(receipt.evidencePath ? [receipt.evidencePath] : []),
-    ...receipt.citations,
-    ...(receipt.decisionPath ? [receipt.decisionPath] : []),
-    ...(receipt.workItemId ? [receipt.workItemId] : []),
-    ...(receipt.workRunId ? [receipt.workRunId] : []),
-  ])].slice(0, MAX_CITATIONS);
+function boundedReferences(reserved: string[], extras: string[] = []): string[] {
+  const unique: string[] = [];
+  for (const reference of [...reserved, ...extras]) {
+    if (!reference || unique.includes(reference)) continue;
+    unique.push(reference);
+    if (unique.length >= MAX_CITATIONS) break;
+  }
+  return unique;
 }
-function provenanceChain(receipt: ResearchToWorkFlowReceipt): string[] {
-  return [...new Set([
+function provenanceRefs(receipt: ResearchToWorkFlowReceipt): string[] {
+  return boundedReferences([
     `source:${receipt.sourceId}`,
     ...(receipt.sourcePath ? [`source-path:${receipt.sourcePath}`] : []),
     ...(receipt.ingestRunId ? [`ingest:${receipt.ingestRunId}`] : []),
     ...(receipt.evidencePath ? [`evidence:${receipt.evidencePath}`] : []),
     ...(receipt.queryFingerprint ? [`query-fingerprint:${receipt.queryFingerprint}`] : []),
-    ...receipt.citations,
+    ...(receipt.verificationFingerprint ? [`verification-fingerprint:${receipt.verificationFingerprint}`] : []),
     ...(receipt.decisionPath ? [`decision-path:${receipt.decisionPath}`] : []),
     ...(receipt.workItemId ? [`work-item-id:${receipt.workItemId}`] : []),
     ...(receipt.workRunId ? [`work-run-id:${receipt.workRunId}`] : []),
-  ])].slice(0, MAX_CITATIONS);
+  ], receipt.citations);
+}
+function provenanceChain(receipt: ResearchToWorkFlowReceipt): string[] {
+  return provenanceRefs(receipt);
+}
+function promotionRefs(receipt: ResearchToWorkFlowReceipt): string[] {
+  return boundedReferences([], receipt.citations);
+}
+function citationBasis(citations: string[]): string[] {
+  return [...new Set(citations.filter((citation) => !citation.startsWith('01-Projects/') || !citation.includes('/runs/research-to-work/')))].sort();
+}
+function citationBasisFingerprint(citations: string[]): string {
+  return sha256(JSON.stringify(citationBasis(citations)));
+}
+function recoveryResult(receipt: ResearchToWorkFlowReceipt, failedStage: string, required: string[], message: string): ResearchToWorkResult {
+  return {
+    flowId: receipt.flowId,
+    stage: receipt.stage,
+    receipt,
+    recovery: { status: 'input_required', failedStage, required, message },
+  };
+}
+function stageDecisionInput(input: ResearchToWorkDecisionInput, title: string, nextAction: string): Record<string, unknown> {
+  return { ...input, title, nextAction };
 }
 function queryFingerprint(query: Record<string, unknown>, question: string, citations: string[]): string {
   const trace = query.trace && typeof query.trace === 'object' && !Array.isArray(query.trace)
@@ -1141,13 +1258,12 @@ function queryFingerprint(query: Record<string, unknown>, question: string, cita
     ? trace.fingerprint
     : typeof query.traceFingerprint === 'string'
       ? query.traceFingerprint
-      : sha256(JSON.stringify({ question, citations }));
+      : sha256(JSON.stringify({ question, citations: citationBasis(citations) }));
 }
 
 function fingerprintResearchToWorkInput(input: ResearchToWorkStartInput): string {
   return fingerprintResearchToWorkStartInput(input);
 }
-
 function boundedDiagnostic(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return redactAbsolutePaths(message).slice(0, MAX_FIELD_LENGTH) || 'Research-to-Work operation failed';

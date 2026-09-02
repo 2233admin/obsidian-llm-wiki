@@ -1,9 +1,11 @@
 import { strict as assert } from 'node:assert';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,6 +66,26 @@ test('receipt store writes bounded flow metadata atomically and reloads after re
     const serialized = readFileSync(flowPath, 'utf8');
     assert.equal(serialized.includes('absolute\\\\local\\\\path'), false);
     assert.equal(serialized.includes('rawAnswer'), false);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+test('receipt store recovers an expired owned lock after a process crash', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-lock-'));
+  try {
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    const flowPath = join(vault, '01-Projects/alpha/runs/research-to-work/lock-flow.json');
+    const lockPath = `${flowPath}.lock`;
+    mkdirSync(lockPath, { recursive: true });
+    writeFileSync(join(lockPath, 'owner.json'), JSON.stringify({
+      owner: 'crashed-process:old-owner',
+      pid: 1,
+      acquiredAt: '2020-01-01T00:00:00.000Z',
+      expiresAt: 1,
+    }), 'utf8');
+    const saved = store.write(receipt({ flowId: 'research-to-work/alpha/lock-flow' }));
+    assert.equal(saved.flowId, 'research-to-work/alpha/lock-flow');
+    assert.equal(existsSync(lockPath), false);
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
@@ -254,6 +276,8 @@ test('coordinator start invokes the exact governed operation sequence and persis
       source: { inputType: 'vaultPath', input: 'Notes/source-1.md', title: 'Source 1' },
     } as ResearchToWorkStartInput & { source: Record<string, unknown> });
     assert.deepEqual(catalog.calls.map((call) => call.operation), [
+      'source.get',
+      'source.list',
       'project.context.resolve',
       'source.register',
       'source.ingest.plan',
@@ -301,7 +325,7 @@ test('coordinator preserves capture-before-issue and verifies output class befor
       decision: 'Use local path.',
       nextAction: 'Implement local path.',
     });
-    assert.deepEqual(catalog.calls.slice(6, 8).map((call) => call.operation), [
+    assert.deepEqual(catalog.calls.slice(10, 12).map((call) => call.operation), [
       'conversation.decision.capture',
       'project.issue.create',
     ]);
@@ -350,12 +374,16 @@ test('coordinator promote rejects stale drafts and non-person reviewers before o
       researchDraftPath: '10-Projects/alpha/agents/codex/research/records/flow.json',
       draftContentHash: 'sha256:draft',
     } as ResearchToWorkFlowReceipt & { draftContentHash: string }));
-    const catalog = fakeCatalog((operation) => {
-      if (operation === 'memory.project.knowledge.promote') return {
-        promoted: true,
-        path: '10-Projects/alpha/knowledge/acceptance-result.md',
-        receipt: { fingerprint: 'sha256:promotion' },
-      };
+    let promotionParams: Record<string, unknown> | undefined;
+    const catalog = fakeCatalog((operation, params) => {
+      if (operation === 'memory.project.knowledge.promote') {
+        promotionParams = params;
+        return {
+          promoted: true,
+          path: '10-Projects/alpha/knowledge/acceptance-result.md',
+          receipt: { fingerprint: 'sha256:promotion' },
+        };
+      }
       throw new Error('promotion owner must not be reached');
     });
     const coordinator = createResearchToWorkCoordinator(catalog, store);
@@ -395,6 +423,7 @@ test('coordinator promote rejects stale drafts and non-person reviewers before o
     });
     assert.equal(promoted.stage, 'promoted');
     assert.deepEqual(catalog.calls.map((call) => call.operation), ['memory.project.knowledge.promote']);
+    assert.deepEqual(promotionParams?.citations, ['00-Inbox/Evidence/source-1.md#L1']);
     const serializedReceipt = JSON.stringify(store.read(flowId));
     assert.equal(serializedReceipt.includes('Acceptance result'), false);
     assert.equal(typeof store.read(flowId)?.promotionTitleFingerprint, 'string');
@@ -416,6 +445,7 @@ test('resume dispatches the first incomplete manual-work stage and inspects prom
       evidencePath: '00-Inbox/Evidence/source-1.md',
       citations: ['00-Inbox/Evidence/source-1.md#L1'],
     }));
+    store.writeStageInput?.(workFlow, 'awaiting_work', { agent: 'codex', objective: 'Resume objective' });
     const catalog = fakeCatalog((operation) => {
       if (operation === 'project.issue.get') return { issue: { entity: 'project/alpha/issue/implement', projectId: 'project/alpha' } };
       if (operation === 'workflow.agent.start') return { workRunId: 'work-run/resume', agent: 'codex', runPath: '01-Projects/alpha/runs/resume' };

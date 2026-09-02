@@ -37,6 +37,10 @@ test('person reviewer promotes exactly one project knowledge note and marks the 
     assert.match(note, /project-id: project\/alpha/u);
     assert.match(note, /reviewed-by: person:curry/u);
     assert.match(note, /source-record: 10-Projects\/alpha\/agents\/agent\/research\/records\/draft-1\.json/u);
+    assert.match(note, /decision-path: 10-Projects\/alpha\/decision\.md/u);
+    assert.match(note, /work-item-id: project\/alpha\/issue\/implement/u);
+    assert.match(note, /work-run-id: work-run\/run-1/u);
+    assert.match(note, /verification-fingerprint: sha256:verification/u);
     const draft = JSON.parse(readFileSync(join(vault, '10-Projects', 'alpha', 'agents', 'agent', 'research', 'records', 'draft-1.json'), 'utf8')) as { reviewStatus: string; promotionReceipt: Record<string, unknown> };
     assert.equal(draft.reviewStatus, 'promoted');
     assert.equal(draft.promotionReceipt.fingerprint, result.receipt.fingerprint);
@@ -210,6 +214,17 @@ async function saveDraft(vault: string): Promise<{ recordId: string; contentHash
     question: 'What did the evidence establish?',
     observations: ['The local path is deterministic.'],
     decisions: ['Promote only after human review.'],
+    sources: [
+      'source:src-source',
+      'source-path:Notes/source.md',
+      'ingest:run-1',
+      'evidence:00-Inbox/Evidence/result.md',
+      'query-fingerprint:sha256:query',
+      'verification-fingerprint:sha256:verification',
+      'decision-path:10-Projects/alpha/decision.md',
+      'work-item-id:project/alpha/issue/implement',
+      'work-run-id:work-run/run-1',
+    ],
     reviewStatus: 'reviewed',
   });
   return { recordId: 'draft-1', contentHash: (result as unknown as { record: { contentHash: string } }).record.contentHash };

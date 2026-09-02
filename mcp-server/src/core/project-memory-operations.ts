@@ -451,6 +451,7 @@ function renderProjectKnowledge(receipt: PromotionReceipt, record: PromotableRes
     `decision-path: ${yamlScalar(provenance('decision-path:') ?? '')}`,
     `work-item-id: ${yamlScalar(provenance('work-item-id:') ?? '')}`,
     `work-run-id: ${yamlScalar(provenance('work-run-id:') ?? '')}`,
+    `verification-fingerprint: ${yamlScalar(provenance('verification-fingerprint:') ?? '')}`,
     'citations:',
     ...receipt.citations.map((citation) => `  - ${JSON.stringify(citation)}`),
     '---',
@@ -460,6 +461,7 @@ function renderProjectKnowledge(receipt: PromotionReceipt, record: PromotableRes
   ];
   appendKnowledgeSection(lines, 'Source and evidence', [provenance('source:') ?? '', provenance('evidence:') ?? '', ...receipt.citations]);
   appendKnowledgeSection(lines, 'Query provenance', [provenance('query-fingerprint:') ?? '']);
+  appendKnowledgeSection(lines, 'Verification provenance', [provenance('verification-fingerprint:') ?? '']);
   appendKnowledgeSection(lines, 'Decision path', [provenance('decision-path:') ?? '']);
   appendKnowledgeSection(lines, 'Work provenance', [provenance('work-item-id:') ?? '', provenance('work-run-id:') ?? '']);
   appendKnowledgeSection(lines, 'Source record', [receipt.sourceRecordPath]);
