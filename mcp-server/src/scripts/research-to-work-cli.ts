@@ -149,21 +149,27 @@ export function safeCliError(error: unknown): CliError {
 
 function redactCliErrorText(message: string): string {
   let redacted = message;
-  const secretValues = [
-    process.env.OPENAI_API_KEY,
-    process.env.ANTHROPIC_API_KEY,
-    process.env.VAULT_MIND_AUTH_TOKEN,
-  ].filter((value): value is string => Boolean(value));
+  const credentialNamePattern = "(?:token|secret|password|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key)";
+  const credentialName = new RegExp(credentialNamePattern, "iu");
+  const secretValues = Object.entries(process.env)
+    .filter(([name, value]) => credentialName.test(name) && Boolean(value))
+    .map(([, value]) => value!)
+    .filter((value) => value.length >= 4);
   for (const value of secretValues) redacted = redacted.split(value).join("[REDACTED]");
-  redacted = redacted.replace(
-    /\b(token|secret|password|api[_-]?key|authorization|bearer|credential)\s*([=:])\s*[^\s,;]+/giu,
-    "$1$2[REDACTED]",
+  const credentialAssignment = new RegExp(
+    `(\\b(?:[A-Za-z][A-Za-z0-9_.-]*)?${credentialNamePattern}[A-Za-z0-9_.-]*\\s*[=:]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,;)}\\]]+)`,
+    "giu",
   );
-  redacted = redacted.replace(/\b[A-Za-z]:[\\/][^\s"'`,;)}\]]+/gu, "[redacted-path]");
-  redacted = redacted.replace(/(^|[\s("'=])\\\\[^\s"'`,;)}\]]+/gu, "$1[redacted-path]");
-  redacted = redacted.replace(/(^|[\s("'=])\/{2}(?!\/)[^\s"'`,;)}\]]+/gu, "$1[redacted-path]");
+  redacted = redacted.replace(credentialAssignment, "$1[REDACTED]");
+  redacted = redacted.replace(/\bfile:\/\/[^\n"'`,;)}\]]+/giu, "file://[redacted-path]");
+  redacted = redacted.replace(/\b[A-Za-z]:[\\/][^\n"'`,;)}\]]+/gu, "[redacted-path]");
+  redacted = redacted.replace(/(^|[\s("'=])\\\\[^\n"'`,;)}\]]+/gu, "$1[redacted-path]");
   redacted = redacted.replace(
-    /(^|[\s("'=])\/(?!\/)[A-Za-z0-9._~%-]+(?:\/[A-Za-z0-9._~%-]+)+/gu,
+    /(^|[\s("'=])\/(?:[^\s/]+\/)+[^\n"'`,;)}\]]+/gu,
+    "$1[redacted-path]",
+  );
+  redacted = redacted.replace(
+    /(^|[\s("'=])\/(?![\/\s])[^\s"'`,;)}\]]+/gu,
     "$1[redacted-path]",
   );
   return redacted;

@@ -68890,52 +68890,84 @@ async function createCliRuntime(optionsOrVaultPath, environment = process.env) {
   const store = new FileVaultStore(vaultPath2);
   const filesystem = new FilesystemAdapter(vaultPath2);
   const registry3 = new AdapterRegistry();
-  await filesystem.init();
-  registry3.register(filesystem);
-  const compilerPath = options.compilerPath ? resolve23(options.compilerPath) : resolveCompilerPath(dirname31(dirname31(fileURLToPath(import.meta.url))));
-  const python = options.python ?? runtimeEnvironment.VAULT_MIND_PYTHON ?? runtimeEnvironment.PYTHON ?? "python";
-  const settingsService = createSettingsService({
-    vaultPath: vaultPath2,
-    pythonPath: python,
-    compilerPath,
-    environment: runtimeEnvironment
-  });
-  const compileTrigger = new CompileTrigger({
-    vaultPath: vaultPath2,
-    compilerPath,
-    python,
-    vaultStore: store,
-    autoCompile: false,
-    // The CLI is a one-shot process. Legacy threshold mode avoids creating a
-    // durable maintenance timer while preserving the normal compile port.
-    schedulingMode: "legacy-threshold",
-    environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment)
-  });
-  const compileRunPort = new LegacyCompileRunAdapter(compileTrigger, { vaultPath: vaultPath2 });
-  await compileRunPort.recover();
-  compileTrigger.setRunScheduler(compileRunPort);
-  const agentExecution = new PythonEvaluateRunner({
-    vaultPath: vaultPath2,
-    compilerPath,
-    python,
-    environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment)
-  });
-  const agentRunnerPort = new LegacyAgentRunnerAdapter(agentExecution, { vaultPath: vaultPath2 });
-  await agentRunnerPort.recover();
-  const vault = new FsTransport(vaultPath2);
-  const config2 = {
-    vault_path: vaultPath2,
-    config_path: void 0
-  };
-  const logger = {
-    info: (message) => process.stderr.write(`[INFO] ${message}
-`),
-    warn: (message) => process.stderr.write(`[WARN] ${message}
-`),
-    error: (message) => process.stderr.write(`[ERROR] ${message}
-`)
+  let compileTrigger;
+  let agentExecution;
+  let vault;
+  let cleanedUp = false;
+  const cleanup = async () => {
+    if (cleanedUp)
+      return;
+    cleanedUp = true;
+    let cleanupError;
+    try {
+      compileTrigger?.abort();
+    } catch (error2) {
+      cleanupError ??= error2;
+    }
+    try {
+      agentExecution?.abort();
+    } catch (error2) {
+      cleanupError ??= error2;
+    }
+    try {
+      vault?.close();
+    } catch (error2) {
+      cleanupError ??= error2;
+    }
+    try {
+      await filesystem.dispose();
+    } catch (error2) {
+      cleanupError ??= error2;
+    }
+    if (cleanupError)
+      throw cleanupError;
   };
   try {
+    await filesystem.init();
+    registry3.register(filesystem);
+    const compilerPath = options.compilerPath ? resolve23(options.compilerPath) : resolveCompilerPath(dirname31(dirname31(fileURLToPath(import.meta.url))));
+    const python = options.python ?? runtimeEnvironment.VAULT_MIND_PYTHON ?? runtimeEnvironment.PYTHON ?? "python";
+    const settingsService = createSettingsService({
+      vaultPath: vaultPath2,
+      pythonPath: python,
+      compilerPath,
+      environment: runtimeEnvironment
+    });
+    compileTrigger = new CompileTrigger({
+      vaultPath: vaultPath2,
+      compilerPath,
+      python,
+      vaultStore: store,
+      autoCompile: false,
+      // The CLI is a one-shot process. Legacy threshold mode avoids creating a
+      // durable maintenance timer while preserving the normal compile port.
+      schedulingMode: "legacy-threshold",
+      environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment)
+    });
+    const compileRunPort = new LegacyCompileRunAdapter(compileTrigger, { vaultPath: vaultPath2 });
+    await compileRunPort.recover();
+    compileTrigger.setRunScheduler(compileRunPort);
+    agentExecution = new PythonEvaluateRunner({
+      vaultPath: vaultPath2,
+      compilerPath,
+      python,
+      environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment)
+    });
+    const agentRunnerPort = new LegacyAgentRunnerAdapter(agentExecution, { vaultPath: vaultPath2 });
+    await agentRunnerPort.recover();
+    vault = new FsTransport(vaultPath2);
+    const config2 = {
+      vault_path: vaultPath2,
+      config_path: void 0
+    };
+    const logger = {
+      info: (message) => process.stderr.write(`[INFO] ${message}
+`),
+      warn: (message) => process.stderr.write(`[WARN] ${message}
+`),
+      error: (message) => process.stderr.write(`[ERROR] ${message}
+`)
+    };
     return createApplicationRuntime({
       compileTrigger,
       compileRunPort,
@@ -68962,18 +68994,13 @@ async function createCliRuntime(optionsOrVaultPath, environment = process.env) {
         dryRun: false
       },
       // No onWriteEffect: a CLI invocation must not start watcher/index work.
-      onDispose: async () => {
-        compileTrigger.abort();
-        agentExecution.abort();
-        vault.close();
-        await filesystem.dispose();
-      }
+      onDispose: cleanup
     });
   } catch (error2) {
-    compileTrigger.abort();
-    agentExecution.abort();
-    vault.close();
-    await filesystem.dispose();
+    try {
+      await cleanup();
+    } catch {
+    }
     throw error2;
   }
 }
@@ -69087,18 +69114,18 @@ function safeCliError(error2) {
 }
 function redactCliErrorText(message) {
   let redacted = message;
-  const secretValues = [
-    process.env.OPENAI_API_KEY,
-    process.env.ANTHROPIC_API_KEY,
-    process.env.VAULT_MIND_AUTH_TOKEN
-  ].filter((value) => Boolean(value));
+  const credentialNamePattern = "(?:token|secret|password|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key)";
+  const credentialName = new RegExp(credentialNamePattern, "iu");
+  const secretValues = Object.entries(process.env).filter(([name, value]) => credentialName.test(name) && Boolean(value)).map(([, value]) => value).filter((value) => value.length >= 4);
   for (const value of secretValues)
     redacted = redacted.split(value).join("[REDACTED]");
-  redacted = redacted.replace(/\b(token|secret|password|api[_-]?key|authorization|bearer|credential)\s*([=:])\s*[^\s,;]+/giu, "$1$2[REDACTED]");
-  redacted = redacted.replace(/\b[A-Za-z]:[\\/][^\s"'`,;)}\]]+/gu, "[redacted-path]");
-  redacted = redacted.replace(/(^|[\s("'=])\\\\[^\s"'`,;)}\]]+/gu, "$1[redacted-path]");
-  redacted = redacted.replace(/(^|[\s("'=])\/{2}(?!\/)[^\s"'`,;)}\]]+/gu, "$1[redacted-path]");
-  redacted = redacted.replace(/(^|[\s("'=])\/(?!\/)[A-Za-z0-9._~%-]+(?:\/[A-Za-z0-9._~%-]+)+/gu, "$1[redacted-path]");
+  const credentialAssignment = new RegExp(`(\\b(?:[A-Za-z][A-Za-z0-9_.-]*)?${credentialNamePattern}[A-Za-z0-9_.-]*\\s*[=:]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,;)}\\]]+)`, "giu");
+  redacted = redacted.replace(credentialAssignment, "$1[REDACTED]");
+  redacted = redacted.replace(/\bfile:\/\/[^\n"'`,;)}\]]+/giu, "file://[redacted-path]");
+  redacted = redacted.replace(/\b[A-Za-z]:[\\/][^\n"'`,;)}\]]+/gu, "[redacted-path]");
+  redacted = redacted.replace(/(^|[\s("'=])\\\\[^\n"'`,;)}\]]+/gu, "$1[redacted-path]");
+  redacted = redacted.replace(/(^|[\s("'=])\/(?:[^\s/]+\/)+[^\n"'`,;)}\]]+/gu, "$1[redacted-path]");
+  redacted = redacted.replace(/(^|[\s("'=])\/(?![\/\s])[^\s"'`,;)}\]]+/gu, "$1[redacted-path]");
   return redacted;
 }
 async function executeResearchToWork(args, options = {}) {

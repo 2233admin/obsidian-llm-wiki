@@ -36,55 +36,86 @@ export async function createCliRuntime(
   const store = new FileVaultStore(vaultPath);
   const filesystem = new FilesystemAdapter(vaultPath);
   const registry = new AdapterRegistry();
-  await filesystem.init();
-  registry.register(filesystem);
-
-  const compilerPath = options.compilerPath
-    ? resolve(options.compilerPath)
-    : resolveCompilerPath(dirname(dirname(fileURLToPath(import.meta.url))));
-  const python = options.python ?? runtimeEnvironment.VAULT_MIND_PYTHON ?? runtimeEnvironment.PYTHON ?? "python";
-  const settingsService = createSettingsService({
-    vaultPath,
-    pythonPath: python,
-    compilerPath,
-    environment: runtimeEnvironment,
-  });
-  const compileTrigger = new CompileTrigger({
-    vaultPath,
-    compilerPath,
-    python,
-    vaultStore: store,
-    autoCompile: false,
-    // The CLI is a one-shot process. Legacy threshold mode avoids creating a
-    // durable maintenance timer while preserving the normal compile port.
-    schedulingMode: "legacy-threshold",
-    environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment),
-  });
-  const compileRunPort = new LegacyCompileRunAdapter(compileTrigger, { vaultPath });
-  await compileRunPort.recover();
-  compileTrigger.setRunScheduler(compileRunPort);
-
-  const agentExecution = new PythonEvaluateRunner({
-    vaultPath,
-    compilerPath,
-    python,
-    environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment),
-  });
-  const agentRunnerPort = new LegacyAgentRunnerAdapter(agentExecution, { vaultPath });
-  await agentRunnerPort.recover();
-
-  const vault = new FsTransport(vaultPath);
-  const config: VaultMindConfig = {
-    vault_path: vaultPath,
-    config_path: undefined,
-  };
-  const logger: Logger = {
-    info: (message) => process.stderr.write(`[INFO] ${message}\n`),
-    warn: (message) => process.stderr.write(`[WARN] ${message}\n`),
-    error: (message) => process.stderr.write(`[ERROR] ${message}\n`),
+  let compileTrigger: CompileTrigger | undefined;
+  let agentExecution: PythonEvaluateRunner | undefined;
+  let vault: FsTransport | undefined;
+  let cleanedUp = false;
+  const cleanup = async (): Promise<void> => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    let cleanupError: unknown;
+    try {
+      compileTrigger?.abort();
+    } catch (error) {
+      cleanupError ??= error;
+    }
+    try {
+      agentExecution?.abort();
+    } catch (error) {
+      cleanupError ??= error;
+    }
+    try {
+      vault?.close();
+    } catch (error) {
+      cleanupError ??= error;
+    }
+    try {
+      await filesystem.dispose();
+    } catch (error) {
+      cleanupError ??= error;
+    }
+    if (cleanupError) throw cleanupError;
   };
 
   try {
+    await filesystem.init();
+    registry.register(filesystem);
+
+    const compilerPath = options.compilerPath
+      ? resolve(options.compilerPath)
+      : resolveCompilerPath(dirname(dirname(fileURLToPath(import.meta.url))));
+    const python = options.python ?? runtimeEnvironment.VAULT_MIND_PYTHON ?? runtimeEnvironment.PYTHON ?? "python";
+    const settingsService = createSettingsService({
+      vaultPath,
+      pythonPath: python,
+      compilerPath,
+      environment: runtimeEnvironment,
+    });
+    compileTrigger = new CompileTrigger({
+      vaultPath,
+      compilerPath,
+      python,
+      vaultStore: store,
+      autoCompile: false,
+      // The CLI is a one-shot process. Legacy threshold mode avoids creating a
+      // durable maintenance timer while preserving the normal compile port.
+      schedulingMode: "legacy-threshold",
+      environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment),
+    });
+    const compileRunPort = new LegacyCompileRunAdapter(compileTrigger, { vaultPath });
+    await compileRunPort.recover();
+    compileTrigger.setRunScheduler(compileRunPort);
+
+    agentExecution = new PythonEvaluateRunner({
+      vaultPath,
+      compilerPath,
+      python,
+      environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment),
+    });
+    const agentRunnerPort = new LegacyAgentRunnerAdapter(agentExecution, { vaultPath });
+    await agentRunnerPort.recover();
+
+    vault = new FsTransport(vaultPath);
+    const config: VaultMindConfig = {
+      vault_path: vaultPath,
+      config_path: undefined,
+    };
+    const logger: Logger = {
+      info: (message) => process.stderr.write(`[INFO] ${message}\n`),
+      warn: (message) => process.stderr.write(`[WARN] ${message}\n`),
+      error: (message) => process.stderr.write(`[ERROR] ${message}\n`),
+    };
+
     return createApplicationRuntime({
       compileTrigger,
       compileRunPort,
@@ -111,18 +142,14 @@ export async function createCliRuntime(
         dryRun: false,
       },
       // No onWriteEffect: a CLI invocation must not start watcher/index work.
-      onDispose: async () => {
-        compileTrigger.abort();
-        agentExecution.abort();
-        vault.close();
-        await filesystem.dispose();
-      },
+      onDispose: cleanup,
     });
   } catch (error) {
-    compileTrigger.abort();
-    agentExecution.abort();
-    vault.close();
-    await filesystem.dispose();
+    try {
+      await cleanup();
+    } catch {
+      // Preserve the bootstrap error; cleanup has still been attempted for every resource.
+    }
     throw error;
   }
 }

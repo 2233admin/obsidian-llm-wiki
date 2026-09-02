@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mock, test } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { FilesystemAdapter } from "../adapters/filesystem.js";
+import { LegacyCompileRunAdapter } from "../compile/compile-run-port.js";
+import { createCliRuntime } from "../application/cli-runtime.js";
 import {
   main,
   parseArgs,
@@ -10,7 +13,6 @@ import {
   safeCliError,
   type CliRuntimeFactory,
 } from "./research-to-work-cli.js";
-
 function fakeRuntime(disposed: { value: boolean }): Awaited<ReturnType<CliRuntimeFactory>> {
   return {
     ready: Promise.resolve(),
@@ -50,6 +52,51 @@ test("safeCliError redacts secrets and absolute paths", () => {
   assert.equal(error.code, -32000);
   assert.equal(error.message, "token=[REDACTED] at [redacted-path]");
   assert.doesNotMatch(error.message, /shh|D:\\private/);
+});
+
+test("safeCliError redacts Unix, file URLs, drive, UNC, and credential values", () => {
+  const previous = process.env.CUSTOM_ACCESS_TOKEN;
+  process.env.CUSTOM_ACCESS_TOKEN = "value with spaces, commas";
+  try {
+    for (const message of [
+      "failed at /vault",
+      "failed at file:///private/my note.md",
+      "failed at C:\\vault\\my note.md",
+      "failed at \\\\server\\share\\my note.md",
+    ]) {
+      const redacted = safeCliError(new Error(message)).message;
+      assert.doesNotMatch(redacted, /\/vault|file:\/\/\/private|C:\\\\vault|\\\\\\\\server/);
+      assert.match(redacted, /redacted-path/);
+    }
+    const credentials = safeCliError(new Error("CUSTOM_ACCESS_TOKEN=value with spaces, commas diagnostic code=EACCES")).message;
+    assert.doesNotMatch(credentials, /value with spaces, commas/);
+    assert.match(credentials, /diagnostic code=EACCES/);
+  } finally {
+    if (previous === undefined) delete process.env.CUSTOM_ACCESS_TOKEN;
+    else process.env.CUSTOM_ACCESS_TOKEN = previous;
+  }
+});
+
+test("createCliRuntime disposes initialized resources when bootstrap fails", async () => {
+  const vaultPath = mkdtempSync(join(tmpdir(), "research-to-work-cli-bootstrap-"));
+  let disposed = 0;
+  const disposeMock = mock.method(FilesystemAdapter.prototype, "dispose", async () => {
+    disposed += 1;
+  });
+  const recoverMock = mock.method(LegacyCompileRunAdapter.prototype, "recover", async () => {
+    throw new Error("bootstrap failed");
+  });
+  try {
+    await assert.rejects(
+      createCliRuntime({ vaultPath, compilerPath: join(vaultPath, "compiler"), python: "python" }),
+      /bootstrap failed/,
+    );
+    assert.equal(disposed, 1);
+  } finally {
+    recoverMock.mock.restore();
+    disposeMock.mock.restore();
+    rmSync(vaultPath, { recursive: true, force: true });
+  }
 });
 
 test("main emits one JSON success result and disposes the runtime", async () => {
