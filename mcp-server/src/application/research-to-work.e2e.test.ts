@@ -258,6 +258,7 @@ test('research-to-work bundled CLI closes the filesystem-first loop and its secu
     const replayWork = runCli(vault, payloadRoot, 'start-work', workPayload, start.flowId);
     assert.equal(replayWork.idempotentReplay, true);
     assert.deepEqual(replayWork.receipt, work.receipt);
+    assert.deepEqual(snapshotFiles(vault), beforeWorkReplay);
     const pathCanary = 'C:\\private\\absolute-path-canary';
 
     const verifyPayload = {
