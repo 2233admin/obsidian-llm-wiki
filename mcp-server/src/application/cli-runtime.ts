@@ -109,6 +109,11 @@ export async function createCliRuntime(
     const config: VaultMindConfig = {
       vault_path: vaultPath,
       config_path: undefined,
+      collaboration: {
+        actor: runtimeEnvironment.VAULT_MIND_ACTOR ?? 'llmwiki-cli',
+        role: runtimeEnvironment.VAULT_MIND_ROLE ?? 'human',
+        enforce: false,
+      },
     };
     const logger: Logger = {
       info: (message) => process.stderr.write(`[INFO] ${message}\n`),

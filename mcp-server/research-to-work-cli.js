@@ -70290,7 +70290,12 @@ async function createCliRuntime(optionsOrVaultPath, environment = process.env) {
     vault = new FsTransport(vaultPath2);
     const config2 = {
       vault_path: vaultPath2,
-      config_path: void 0
+      config_path: void 0,
+      collaboration: {
+        actor: runtimeEnvironment.VAULT_MIND_ACTOR ?? "llmwiki-cli",
+        role: runtimeEnvironment.VAULT_MIND_ROLE ?? "human",
+        enforce: false
+      }
     };
     const logger = {
       info: (message) => process.stderr.write(`[INFO] ${message}
