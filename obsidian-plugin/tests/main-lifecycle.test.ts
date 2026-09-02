@@ -342,7 +342,10 @@ test("lifecycle: onload registers supported surfaces and unload cleans them up",
   assert.equal(plugin.settingTabs.length, 2);
   const commandIds = plugin.commands.map(command => command.id);
   assert.deepEqual([...commandIds].sort(), [
+    "compile-publish-dry-run",
+    "compile-publish-now",
     "open-agentfiles",
+    "open-compile-publish-status",
     "promote-candidate",
     "refresh-settings-control-plane",
     "open-agent-control-plane",
