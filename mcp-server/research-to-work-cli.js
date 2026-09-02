@@ -8693,6 +8693,24 @@ function assertSourceDescriptor(canonicalSourceId, source, inputType) {
   if (inputType === "url" && boundedSourceId(descriptorInput, "source descriptor input") !== canonicalSourceId) {
     throw new Error("Research-to-Work source descriptor input conflicts with source ID");
   }
+  if (inputType === "vaultPath" && canonicalSourceId.includes("/") && normalizeVaultPath(descriptorInput) !== normalizeVaultPath(canonicalSourceId)) {
+    throw new Error("Research-to-Work source descriptor input conflicts with source ID");
+  }
+}
+function normalizeVaultPath(value) {
+  const segments = [];
+  for (const segment of value.replaceAll("\\", "/").split("/")) {
+    if (!segment || segment === ".")
+      continue;
+    if (segment === "..") {
+      if (!segments.length)
+        return "";
+      segments.pop();
+      continue;
+    }
+    segments.push(segment);
+  }
+  return segments.join("/");
 }
 function boundedRequiredString(value, label) {
   if (typeof value !== "string")
@@ -8784,6 +8802,9 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
   };
   const start = async (input) => {
     const canonical2 = canonicalizeResearchToWorkStartInput(input);
+    const sourceInputType = /^https?:\/\//u.test(canonical2.sourceId) ? "url" : "vaultPath";
+    const sourceInput = input.source ? asRecord(input.source) : {};
+    assertSourceDescriptor(canonical2.sourceId, sourceInput, sourceInputType);
     const provisionalFlowId = deriveResearchToWorkFlowId(canonical2);
     const startFingerprint = fingerprintResearchToWorkStartInput(canonical2);
     const recoveredAlias = receiptStore.recoverAlias?.(provisionalFlowId, startFingerprint);
@@ -8808,7 +8829,6 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
     }
     let resolved;
     try {
-      const sourceInputType = /^https?:\/\//u.test(canonical2.sourceId) ? "url" : "vaultPath";
       const canonicalSourceId = sourceInputType === "url" ? canonical2.sourceId : canonical2.sourceId.startsWith("vault:") ? canonical2.sourceId : `vault:${canonical2.sourceId}`;
       const deterministicSourceId = `src_${createHash2("sha256").update(canonicalSourceId, "utf8").digest("hex").slice(0, 12)}`;
       let knownSource;
@@ -8837,8 +8857,6 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
       }
       resolved = asRecord(await invoke("project.context.resolve", { project: canonical2.projectId }));
       const projectId3 = canonicalProjectId(resolved, canonical2.projectId);
-      const sourceInput = input.source ? asRecord(input.source) : {};
-      assertSourceDescriptor(canonical2.sourceId, sourceInput, sourceInputType);
       const sourceParams = {
         ...sourceInput,
         project: projectId3,
@@ -64616,7 +64634,7 @@ var SEVERITY_MAP = {
   warning: "warning",
   info: "info"
 };
-function normalizeVaultPath(value, path4) {
+function normalizeVaultPath2(value, path4) {
   const source = requiredString3(value, path4, 2048).replaceAll("\\", "/");
   if (/^[A-Za-z]:\//.test(source) || source.startsWith("/")) {
     invalid2(`${path4} must be vault-relative; OBC must strip the scan-root prefix`);
@@ -64649,7 +64667,7 @@ function normalizeObcDiagnostic(input) {
   const code = requiredString3(item.code, "diagnostic.code", 64);
   if (!OBC_CODES.has(code))
     return void 0;
-  const sourcePath = normalizeVaultPath(item.source_file, "diagnostic.source_file");
+  const sourcePath = normalizeVaultPath2(item.source_file, "diagnostic.source_file");
   const target = requiredString3(item.target_raw, "diagnostic.target_raw", 500);
   const severityValue = SEVERITY_MAP[requiredString3(item.severity, "diagnostic.severity", 16)];
   if (!severityValue)
@@ -64674,7 +64692,7 @@ function normalizeObcDiagnostic(input) {
     },
     ...candidates.map((candidate, index) => ({
       kind: "vault_path",
-      ref: normalizeVaultPath(candidate, `diagnostic.candidates[${index}]`),
+      ref: normalizeVaultPath2(candidate, `diagnostic.candidates[${index}]`),
       summary: "OBC resolution candidate"
     }))
   ];

@@ -764,6 +764,23 @@ function assertSourceDescriptor(
   if (inputType === 'url' && boundedSourceId(descriptorInput, 'source descriptor input') !== canonicalSourceId) {
     throw new Error('Research-to-Work source descriptor input conflicts with source ID');
   }
+  if (inputType === 'vaultPath' && canonicalSourceId.includes('/') && normalizeVaultPath(descriptorInput) !== normalizeVaultPath(canonicalSourceId)) {
+    throw new Error('Research-to-Work source descriptor input conflicts with source ID');
+  }
+}
+
+function normalizeVaultPath(value: string): string {
+  const segments: string[] = [];
+  for (const segment of value.replaceAll('\\', '/').split('/')) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') {
+      if (!segments.length) return '';
+      segments.pop();
+      continue;
+    }
+    segments.push(segment);
+  }
+  return segments.join('/');
 }
 
 function boundedRequiredString(value: unknown, label: string): string {
@@ -891,6 +908,9 @@ export function createResearchToWorkCoordinator(
   };
   const start = async (input: ResearchToWorkStartInput): Promise<ResearchToWorkResult> => {
     const canonical = canonicalizeResearchToWorkStartInput(input);
+    const sourceInputType = /^https?:\/\//u.test(canonical.sourceId) ? 'url' : 'vaultPath';
+    const sourceInput = input.source ? asRecord(input.source) : {};
+    assertSourceDescriptor(canonical.sourceId, sourceInput, sourceInputType);
     const provisionalFlowId = deriveResearchToWorkFlowId(canonical);
     const startFingerprint = fingerprintResearchToWorkStartInput(canonical);
     const recoveredAlias = receiptStore.recoverAlias?.(provisionalFlowId, startFingerprint);
@@ -913,7 +933,6 @@ export function createResearchToWorkCoordinator(
     }
     let resolved: Record<string, unknown>;
     try {
-      const sourceInputType = /^https?:\/\//u.test(canonical.sourceId) ? 'url' : 'vaultPath';
       const canonicalSourceId = sourceInputType === 'url' ? canonical.sourceId : canonical.sourceId.startsWith('vault:') ? canonical.sourceId : `vault:${canonical.sourceId}`;
       const deterministicSourceId = `src_${createHash('sha256').update(canonicalSourceId, 'utf8').digest('hex').slice(0, 12)}`;
       let knownSource: Record<string, unknown> | undefined;
@@ -942,8 +961,6 @@ export function createResearchToWorkCoordinator(
       }
       resolved = asRecord(await invoke('project.context.resolve', { project: canonical.projectId }));
       const projectId = canonicalProjectId(resolved, canonical.projectId);
-      const sourceInput = input.source ? asRecord(input.source) : {};
-      assertSourceDescriptor(canonical.sourceId, sourceInput, sourceInputType);
       const sourceParams: Record<string, unknown> = {
         ...sourceInput,
         project: projectId,

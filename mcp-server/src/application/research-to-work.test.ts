@@ -432,6 +432,13 @@ test('start rejects credential-bearing URL queries and conflicting source descri
       /source descriptor inputType conflicts|source descriptor input conflicts/u,
     );
     assert.equal(catalog.calls.some(({ operation }) => operation === 'source.register'), false);
+    await assert.rejects(
+      () => coordinator.start(startInput({
+        sourceId: 'Notes/intended.md',
+        source: { inputType: 'vaultPath', input: 'Notes/other.md' },
+      })),
+      /source descriptor input conflicts/u,
+    );
   } finally {
     rmSync(descriptorVault, { recursive: true, force: true });
   }
@@ -794,6 +801,19 @@ test('start derives Evidence provenance from replay receipts and returns an exac
     const second = await createResearchToWorkCoordinator(catalog, receiptStore).start(input);
     assert.equal(second.idempotentReplay, true);
     assert.deepEqual(catalog.calls, calls);
+    const pathInput = startInput({
+      sourceId: 'Notes/intended.md',
+      sourceRevision: 'sha256:source-version',
+      source: { inputType: 'vaultPath', input: 'Notes/intended.md' },
+    });
+    await createResearchToWorkCoordinator(catalog, receiptStore).start(pathInput);
+    await assert.rejects(
+      () => createResearchToWorkCoordinator(catalog, receiptStore).start({
+        ...pathInput,
+        source: { inputType: 'vaultPath', input: 'Notes/other.md' },
+      }),
+      /source descriptor input conflicts/u,
+    );
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
