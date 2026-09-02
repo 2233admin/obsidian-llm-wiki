@@ -570,3 +570,115 @@ test('start derives Evidence provenance from replay receipts and returns an exac
     rmSync(vault, { recursive: true, force: true });
   }
 });
+
+test('identical start retries a failed ingest plan instead of replaying a dead-end receipt', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-start-retry-'));
+  let plans = 0;
+  try {
+    const catalog = fakeCatalog((operation) => {
+      if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
+      if (operation === 'source.register') return { id: 'source-1', path: '00-Inbox/Sources/source-1.md' };
+      if (operation === 'source.ingest.plan') {
+        plans += 1;
+        if (plans === 1) throw new Error('provider unavailable');
+        return { planId: 'plan-1', sourceVersion: 'rev-1', status: 'ready' };
+      }
+      if (operation === 'source.ingest.run') return { run: { runId: 'run-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'source.ingest.verify') return { verified: true, run: { state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'query.answer') return { trace: { fingerprint: 'sha256:query' }, citations: [{ path: '00-Inbox/Evidence/source-1.md#L1' }] };
+      throw new Error(`unexpected operation ${operation}`);
+    });
+    const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha'));
+    await assert.rejects(() => coordinator.start(startInput()), /provider unavailable/u);
+    const retried = await coordinator.start(startInput());
+    assert.equal(retried.stage, 'awaiting_decision');
+    assert.equal(plans, 2);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('decide freshness probes reuse the complete start query selection', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-selection-'));
+  try {
+    const selection = { maxResults: 10, adapters: ['filesystem'], includeRemote: false };
+    const catalog = fakeCatalog((operation, params) => {
+      if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
+      if (operation === 'source.register') return { id: 'source-1', path: '00-Inbox/Sources/source-1.md' };
+      if (operation === 'source.ingest.plan') return { planId: 'plan-1', sourceVersion: 'rev-1', status: 'ready' };
+      if (operation === 'source.ingest.run') return { run: { runId: 'run-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'source.ingest.verify') return { verified: true, run: { state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'query.answer') return { citations: [{ path: '00-Inbox/Evidence/source-1.md#L1' }] };
+      if (operation === 'conversation.decision.capture') return { path: '10-Projects/alpha/decision.md' };
+      if (operation === 'project.issue.create') return { entity: 'project/alpha/issue/implement', slug: 'implement' };
+      throw new Error(`unexpected operation ${operation}: ${JSON.stringify(params)}`);
+    });
+    const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha'));
+    const started = await coordinator.start({ ...startInput(), selection });
+    await coordinator.decide(started.flowId, { title: 'Implement', nextAction: 'Implement' });
+    const probes = catalog.calls.filter(({ operation }) => operation === 'query.answer' || operation === 'source.ingest.plan');
+    assert.deepEqual(probes.at(-2)?.params, { id: 'source-1', ...selection });
+    assert.deepEqual(probes.at(-1)?.params, { query: startInput().question, ...selection });
+    const inspected = await coordinator.inspect(started.flowId);
+    assert.equal(inspected.diagnostics?.includes('missing_query_trace'), false);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('start rejects sensitive query selection before receipt or staged-input persistence', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-selection-secret-'));
+  try {
+    const catalog = fakeCatalog(() => {
+      throw new Error('operation should not run for rejected selection');
+    });
+    const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha'));
+    await assert.rejects(
+      () => coordinator.start({ ...startInput(), selection: { apiKey: 'super-secret-canary' } }),
+      /sensitive key/u,
+    );
+    assert.equal(existsSync(join(vault, '01-Projects')), false);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('start rejects every remote or missing citation target', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-citations-'));
+  try {
+    const catalog = fakeCatalog((operation) => {
+      if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
+      if (operation === 'source.register') return { id: 'source-1', path: '00-Inbox/Sources/source-1.md' };
+      if (operation === 'source.ingest.plan') return { planId: 'plan-1', sourceVersion: 'rev-1', status: 'ready' };
+      if (operation === 'source.ingest.run') return { run: { runId: 'run-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'source.ingest.verify') return { verified: true, run: { state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'query.answer') return { trace: { fingerprint: 'sha256:query' }, citations: [{ path: '00-Inbox/Evidence/source-1.md#L1' }, { path: 'https://remote.invalid/a' }] };
+      throw new Error(`unexpected operation ${operation}`);
+    });
+    const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha'));
+    await assert.rejects(() => coordinator.start(startInput()), /local searchable Evidence/u);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('inspect reports stage-aware missing identities and stale query trace', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-inspect-'));
+  try {
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    const flowId = 'research-to-work/alpha/inspect-missing';
+    store.write(receipt({ flowId, stage: 'awaiting_verification', question: 'Question?', queryFingerprint: 'sha256:expected' }));
+    const catalog = fakeCatalog((operation) => {
+      if (operation === 'source.get') return { id: 'source-1' };
+      if (operation === 'query.answer') return { trace: { fingerprint: 'sha256:drift' }, citations: [] };
+      throw new Error('record unavailable');
+    });
+    const inspected = await createResearchToWorkCoordinator(catalog, store).inspect(flowId);
+    assert.ok(inspected.diagnostics?.includes('stale_query_fingerprint'));
+    assert.ok(inspected.diagnostics?.includes('missing_work_item_id'));
+    assert.ok(inspected.diagnostics?.includes('missing_agent_id'));
+    assert.ok(inspected.diagnostics?.includes('missing_work_run_id'));
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});

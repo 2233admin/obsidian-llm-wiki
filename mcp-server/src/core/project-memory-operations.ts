@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -46,6 +47,8 @@ const MAX_PROMOTION_CITATIONS = 16;
 const MAX_PROMOTION_SOURCES = 32;
 const MAX_PROMOTION_CITATION_LENGTH = 1024;
 const MAX_PROMOTION_RECEIPT_BYTES = 16 * 1024;
+const PROMOTION_LOCK_TTL_MS = 30_000;
+const PROMOTION_LOCK_WAIT_MS = 5_000;
 
 interface ProjectMemoryOpsOptions {
   store?: VaultStore;
@@ -299,8 +302,19 @@ function promotionPolicyPaths(ctx: OperationContext, params: Record<string, unkn
     found?.path ?? `10-Projects/${project.slug}/agents/**/${RESEARCH_RECORDS_DIR}/${recordId}.json`,
   ];
 }
-
 function promoteProjectKnowledge(
+  vaultPath: string,
+  store: VaultStore | undefined,
+  ctx: OperationContext,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  const project = resolveProjectContext(vaultPath, params.project as string, 'memory.project.knowledge.promote', { recordCompatibility: false });
+  if (params.project !== project.projectId) throw badRequest('project must be the canonical project/<slug> ID');
+  const recordId = safeSegment(params.recordId, 'recordId');
+  return withPromotionLock(vaultPath, project.slug, recordId, () => promoteProjectKnowledgeLocked(vaultPath, store, ctx, params));
+}
+
+function promoteProjectKnowledgeLocked(
   vaultPath: string,
   store: VaultStore | undefined,
   _ctx: OperationContext,
@@ -370,18 +384,17 @@ function promoteProjectKnowledge(
   const previousDraft = snapshotText(vaultPath, store, found.path);
   const expectedKnowledge = renderProjectKnowledge(receipt, current);
   if (previousKnowledge.exists) {
-    const exactPromotion = previousKnowledge.content === expectedKnowledge
-      || Boolean(previousKnowledge.content?.includes(`promotion-fingerprint: ${yamlScalar(fingerprint)}`)
-        && previousKnowledge.content.includes(`source-record: ${yamlScalar(found.path)}`)
-        && previousKnowledge.content.includes(`project-id: ${yamlScalar(project.projectId)}`)
-        && previousKnowledge.content.includes(`reviewed-by: ${yamlScalar(reviewer)}`));
-    if (!exactPromotion) throw conflict(`Project knowledge destination already exists: ${path}`);
+    const recovered = parsePromotionReceipt(previousKnowledge.content ?? '', path);
+    const requested = { fingerprint, projectId: project.projectId, recordId, title, slug, reviewer, citations, path, sourceRecordPath: found.path, draftContentHash: expectedContentHash };
+    if (!recovered || !samePromotionReceiptInput(recovered, requested) || renderProjectKnowledge(recovered, current) !== previousKnowledge.content) {
+      throw conflict(`Project knowledge destination already exists: ${path}`);
+    }
     writeJson(vaultPath, store, found.path, {
       ...current,
       reviewStatus: 'promoted',
-      promotionReceipt: receipt,
+      promotionReceipt: recovered,
     });
-    return promotionResult(receipt, true);
+    return promotionResult(recovered, true);
   }
 
   try {
@@ -448,6 +461,7 @@ function renderProjectKnowledge(receipt: PromotionReceipt, record: PromotableRes
     `reviewed-at: ${yamlScalar(receipt.promotedAt)}`,
     `promotion-fingerprint: ${yamlScalar(receipt.fingerprint)}`,
     `source-record: ${yamlScalar(receipt.sourceRecordPath)}`,
+    `draft-content-hash: ${yamlScalar(receipt.draftContentHash)}`,
     `decision-path: ${yamlScalar(provenance('decision-path:') ?? '')}`,
     `work-item-id: ${yamlScalar(provenance('work-item-id:') ?? '')}`,
     `work-run-id: ${yamlScalar(provenance('work-run-id:') ?? '')}`,
@@ -511,6 +525,50 @@ function promotionResult(receipt: PromotionReceipt, idempotentReplay: boolean): 
       promotedAt: receipt.promotedAt,
     },
   };
+}
+function parsePromotionReceipt(content: string, path: string): PromotionReceipt | undefined {
+  const match = content.match(/^---\n([\s\S]*?)\n---\n/u);
+  if (!match) return undefined;
+  const fields: Record<string, string> = {};
+  for (const line of match[1].split('\n')) {
+    const separator = line.indexOf(':');
+    if (separator > 0) fields[line.slice(0, separator)] = parseYamlScalar(line.slice(separator + 1).trim());
+  }
+  const title = content.match(/\n# ([^\n]+)\n/u)?.[1];
+  const citations = [...match[1].matchAll(/^  - (.+)$/gmu)].map((item) => parseYamlScalar(item[1]!));
+  const fingerprint = fields['promotion-fingerprint'];
+  const projectId = fields['project-id'];
+  const reviewer = fields['reviewed-by'];
+  const promotedAt = fields['reviewed-at'];
+  const sourceRecordPath = fields['source-record'];
+  const draftContentHash = fields['draft-content-hash'];
+  if (!title || !fingerprint || !projectId || !reviewer || !promotedAt || !sourceRecordPath || !draftContentHash) return undefined;
+  return {
+    schemaVersion: PROMOTION_SCHEMA,
+    fingerprint,
+    projectId,
+    recordId: sourceRecordPath.split('/').at(-1)?.replace(/\.json$/u, '') ?? '',
+    title,
+    slug: path.split('/').at(-1)?.replace(/\.md$/u, '') ?? '',
+    reviewer,
+    citations,
+    path,
+    sourceRecordPath,
+    draftContentHash,
+    promoted: true,
+    promotedAt,
+  };
+}
+function parseYamlScalar(value: string): string {
+  if (value.startsWith('"') && value.endsWith('"')) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (typeof parsed === 'string') return parsed;
+    } catch {
+      return value.slice(1, -1);
+    }
+  }
+  return value;
 }
 
 function samePromotionReceiptInput(
@@ -887,4 +945,49 @@ function canonicalJson(value: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+function withPromotionLock<T>(vaultPath: string, projectSlug: string, recordId: string, fn: () => T): T {
+  const lockPath = resolve(vaultPath, '10-Projects', projectSlug, '.research-to-work-promotion', `${recordId}.lock`);
+  mkdirSync(dirname(lockPath), { recursive: true });
+  const owner = `${process.pid}:${randomUUID()}`;
+  const started = Date.now();
+  let acquired = false;
+  while (!acquired) {
+    try {
+      mkdirSync(lockPath);
+      writeFileSync(join(lockPath, 'owner.json'), JSON.stringify({ owner, expiresAt: Date.now() + PROMOTION_LOCK_TTL_MS }), { encoding: 'utf8', flag: 'wx' });
+      acquired = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      try {
+        const metadata = JSON.parse(readFileSync(join(lockPath, 'owner.json'), 'utf8')) as { expiresAt?: unknown };
+        if (typeof metadata.expiresAt === 'number' && metadata.expiresAt <= Date.now()) {
+          rmSync(lockPath, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        try {
+          if (Date.now() - statSync(lockPath).mtimeMs >= PROMOTION_LOCK_TTL_MS) {
+            rmSync(lockPath, { recursive: true, force: true });
+            continue;
+          }
+        } catch {
+          continue;
+        }
+      }
+      if (Date.now() - started >= PROMOTION_LOCK_WAIT_MS) throw new Error('Project knowledge promotion lock unavailable');
+      const atomics = new Int32Array(new SharedArrayBuffer(4));
+      Atomics.wait(atomics, 0, 0, 5);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      const metadata = JSON.parse(readFileSync(join(lockPath, 'owner.json'), 'utf8')) as { owner?: unknown };
+      if (metadata.owner === owner) rmSync(lockPath, { recursive: true, force: true });
+    } catch {
+      // Another process may have recovered an expired lock.
+    }
+  }
 }
