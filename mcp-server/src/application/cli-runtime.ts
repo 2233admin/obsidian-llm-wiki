@@ -164,4 +164,3 @@ export function resolveCompilerPath(
   const candidates = [resolve(runtimeDirectory, "../compiler"), resolve(runtimeDirectory, "../../compiler")];
   return candidates.find((candidate) => existsSync(join(candidate, "kb_meta.py"))) ?? candidates[1]!;
 }
-
