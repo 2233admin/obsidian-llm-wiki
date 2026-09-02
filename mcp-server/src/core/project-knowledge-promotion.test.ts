@@ -134,7 +134,12 @@ test('promotion receipts redact non-URI absolute paths in titles', async () => {
 });
 
 test('promotion receipts preserve HTTP and HTTPS URI titles', async () => {
-  for (const title of ['Result https://example.com/article', 'Result HTTP://example.com/article']) {
+  for (const title of [
+    'Result https://example.com/article',
+    'Result HTTP://example.com/article',
+    'Result https://[::1]/article',
+    'Result https://foo-/path',
+  ]) {
     const vault = fixture();
     try {
       const { recordId, contentHash } = await saveDraft(vault);

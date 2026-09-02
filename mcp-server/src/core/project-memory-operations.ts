@@ -515,7 +515,15 @@ function promotionTitle(value: unknown): string {
 }
 
 function redactPromotionText(value: string): string {
+  const protectedUris: string[] = [];
   let sanitized = value.replace(
+    /https?:\/\/[^\s"'`),}]+/giu,
+    (uri: string) => {
+      const index = protectedUris.push(uri) - 1;
+      return `\u0000PROMOTION_URI_${index}\u0000`;
+    },
+  );
+  sanitized = sanitized.replace(
     /(^|[^\p{L}\p{N}_])file:\/\/[^\s"'`),\]}]*/gu,
     '$1[redacted-path]',
   );
@@ -533,15 +541,15 @@ function redactPromotionText(value: string): string {
   );
   sanitized = sanitized.replace(
     /(^|[^\p{L}\p{N}_])\/\/[^\s"'`),\]}]*/gu,
-    (match: string, prefix: string, offset: number, source: string) => (
-      /https?:$/iu.test(source.slice(0, offset + prefix.length))
-        ? match
-        : `${prefix}[redacted-path]`
-    ),
+    '$1[redacted-path]',
   );
-  return sanitized.replace(
+  sanitized = sanitized.replace(
     /(^|[^\p{L}\p{N}_/])\/(?!\/)[^\s"'`),\]}]*/gu,
     '$1[redacted-path]',
+  );
+  return sanitized.replace(
+    /\u0000PROMOTION_URI_(\d+)\u0000/gu,
+    (_placeholder: string, index: string) => protectedUris[Number(index)] ?? '',
   );
 }
 function promotionSlug(value: unknown): string {
