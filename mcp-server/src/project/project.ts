@@ -7,8 +7,8 @@
 // TS-only, no python subprocess.
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Operation, OperationContext } from '../core/types.js';
 import { conflict, makeErr } from '../core/types.js';
 import type { VaultStore } from '../vault/store.js';
@@ -60,13 +60,23 @@ function safeSegment(value: string, label: string): string {
   return trimmed;
 }
 
+function restoreDisplacedIssueLock(displaced: string, lockPath: string): void {
+  if (existsSync(lockPath)) return;
+  try {
+    linkSync(displaced, lockPath);
+    rmSync(displaced, { force: true });
+  } catch {
+    // A successor owns the canonical lock or the displaced lock remains recoverable.
+  }
+}
+
 function displaceIssueLockIfUnchanged(lockPath: string, expected: string): boolean {
   const displaced = `${lockPath}.stale-${randomUUID()}`;
   try {
     renameSync(lockPath, displaced);
     const actual = readFileSync(displaced, 'utf8');
     if (actual !== expected) {
-      try { renameSync(displaced, lockPath); } catch { /* successor owns lock */ }
+      restoreDisplacedIssueLock(displaced, lockPath);
       return false;
     }
     rmSync(displaced, { force: true });
@@ -82,19 +92,34 @@ function releaseIssueLock(lockPath: string, ownerPayload: string): void {
     renameSync(lockPath, displaced);
     const actual = readFileSync(displaced, 'utf8');
     if (actual === ownerPayload) rmSync(displaced, { force: true });
-    else {
-      try { renameSync(displaced, lockPath); } catch { /* successor owns lock */ }
-    }
+    else restoreDisplacedIssueLock(displaced, lockPath);
   } catch {
     // A recovered or already-released lock is not ours to remove.
   }
 }
 
+function assertFallbackPathInsideVault(vaultPath: string, fullPath: string): void {
+  const vaultReal = realpathSync(resolve(vaultPath));
+  let existing = resolve(fullPath);
+  while (!existsSync(existing)) {
+    const parent = dirname(existing);
+    if (parent === existing) break;
+    existing = parent;
+  }
+  const targetReal = realpathSync(existing);
+  const rel = relative(vaultReal, targetReal);
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw makeErr(-32602, `Path escapes the vault: ${fullPath}`);
+  }
+}
+
 const ISSUE_CREATE_LOCK_TTL_MS = 30_000;
 
-function withFileLock<T>(fullPath: string, fn: () => T): T {
-  mkdirSync(dirname(fullPath), { recursive: true });
+function withFileLock<T>(vaultPath: string, fullPath: string, fn: () => T): T {
+  assertFallbackPathInsideVault(vaultPath, fullPath);
   const lockPath = `${fullPath}.lock`;
+  assertFallbackPathInsideVault(vaultPath, lockPath);
+  mkdirSync(dirname(fullPath), { recursive: true });
   const ownerPayload = JSON.stringify({ owner: `${process.pid}:${randomUUID()}`, pid: process.pid, timestamp: Date.now() });
   let ownerWritten = false;
   const acquire = () => {
@@ -955,7 +980,7 @@ export function makeProjectOps(vaultPath: string, options: { store?: VaultStore 
           return { ok: true, entity: issueEntity(project, slug), id: `${project}/${slug}`, slug, path };
         };
         const lockPath = join(issuesRoot(project), '.issue-create');
-        return store ? store.withLock(lockPath, create) : withFileLock(join(vaultPath, lockPath), create);
+        return store ? store.withLock(lockPath, create) : withFileLock(vaultPath, join(vaultPath, lockPath), create);
       },
     },
     {

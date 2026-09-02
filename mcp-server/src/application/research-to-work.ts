@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -436,15 +437,24 @@ export function createResearchToWorkReceiptStore(
     },
   };
 }
+function restoreDisplacedReceiptLock(displaced: string, lockPath: string): void {
+  if (existsSync(lockPath)) return;
+  try {
+    mkdirSync(lockPath);
+    linkSync(join(displaced, LOCK_METADATA_NAME), join(lockPath, LOCK_METADATA_NAME));
+    rmSync(displaced, { recursive: true, force: true });
+  } catch {
+    // A successor owns the canonical lock or the displaced lock remains recoverable.
+  }
+}
+
 function releaseReceiptLock(lockPath: string, ownerPayload: string): void {
   const displaced = `${lockPath}.release-${randomUUID()}`;
   try {
     renameSync(lockPath, displaced);
     const actual = readFileSync(join(displaced, LOCK_METADATA_NAME), 'utf8');
     if (actual === ownerPayload) rmSync(displaced, { recursive: true, force: true });
-    else {
-      try { renameSync(displaced, lockPath); } catch { /* successor owns lock */ }
-    }
+    else restoreDisplacedReceiptLock(displaced, lockPath);
   } catch {
     // A recovered or already-released lock is not ours to remove.
   }
@@ -467,7 +477,7 @@ function withReceiptLock<T>(vaultPath: string, path: string, fn: () => T): T {
       renameSync(lockPath, displaced);
       const actual = readFileSync(join(displaced, LOCK_METADATA_NAME), 'utf8');
       if (actual !== observed) {
-        try { renameSync(displaced, lockPath); } catch { /* successor owns lock */ }
+        restoreDisplacedReceiptLock(displaced, lockPath);
         return false;
       }
       rmSync(displaced, { recursive: true, force: true });

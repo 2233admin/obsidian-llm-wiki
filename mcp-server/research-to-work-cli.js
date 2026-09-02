@@ -3179,7 +3179,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve25.call(this, root, ref);
+      let _sch = resolve26.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a2 = root.localRefs) === null || _a2 === void 0 ? void 0 : _a2[ref];
         const { schemaId } = this.opts;
@@ -3206,7 +3206,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve25(root, ref) {
+    function resolve26(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -4031,7 +4031,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve25(baseURI, relativeURI, options) {
+    function resolve26(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -4064,49 +4064,49 @@ var require_fast_uri = __commonJS({
       schemelessOptions.skipEscape = true;
       return serialize2(resolved, schemelessOptions);
     }
-    function resolveComponent(base, relative22, options, skipNormalization) {
+    function resolveComponent(base, relative23, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base = parse3(serialize2(base, options), options);
-        relative22 = parse3(serialize2(relative22, options), options);
+        relative23 = parse3(serialize2(relative23, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative22.scheme) {
-        target.scheme = relative22.scheme;
-        target.userinfo = relative22.userinfo;
-        target.host = relative22.host;
-        target.port = relative22.port;
-        target.path = removeDotSegments(relative22.path || "");
-        target.query = relative22.query;
+      if (!options.tolerant && relative23.scheme) {
+        target.scheme = relative23.scheme;
+        target.userinfo = relative23.userinfo;
+        target.host = relative23.host;
+        target.port = relative23.port;
+        target.path = removeDotSegments(relative23.path || "");
+        target.query = relative23.query;
       } else {
-        if (relative22.userinfo !== void 0 || relative22.host !== void 0 || relative22.port !== void 0) {
-          target.userinfo = relative22.userinfo;
-          target.host = relative22.host;
-          target.port = relative22.port;
-          target.path = removeDotSegments(relative22.path || "");
-          target.query = relative22.query;
+        if (relative23.userinfo !== void 0 || relative23.host !== void 0 || relative23.port !== void 0) {
+          target.userinfo = relative23.userinfo;
+          target.host = relative23.host;
+          target.port = relative23.port;
+          target.path = removeDotSegments(relative23.path || "");
+          target.query = relative23.query;
         } else {
-          if (!relative22.path) {
+          if (!relative23.path) {
             target.path = base.path;
-            if (relative22.query !== void 0) {
-              target.query = relative22.query;
+            if (relative23.query !== void 0) {
+              target.query = relative23.query;
             } else {
               target.query = base.query;
             }
           } else {
-            if (relative22.path[0] === "/") {
-              target.path = removeDotSegments(relative22.path);
+            if (relative23.path[0] === "/") {
+              target.path = removeDotSegments(relative23.path);
             } else {
               if ((base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0) && !base.path) {
-                target.path = "/" + relative22.path;
+                target.path = "/" + relative23.path;
               } else if (!base.path) {
-                target.path = relative22.path;
+                target.path = relative23.path;
               } else {
-                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative22.path;
+                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative23.path;
               }
               target.path = removeDotSegments(target.path);
             }
-            target.query = relative22.query;
+            target.query = relative23.query;
           }
           target.userinfo = base.userinfo;
           target.host = base.host;
@@ -4114,7 +4114,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base.scheme;
       }
-      target.fragment = relative22.fragment;
+      target.fragment = relative23.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -4393,7 +4393,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve: resolve25,
+      resolve: resolve26,
       resolveComponent,
       equal,
       serialize: serialize2,
@@ -7476,12 +7476,12 @@ var require_isexe = __commonJS({
         if (typeof Promise !== "function") {
           throw new TypeError("callback not provided");
         }
-        return new Promise(function(resolve25, reject) {
+        return new Promise(function(resolve26, reject) {
           isexe(path4, options || {}, function(er, is) {
             if (er) {
               reject(er);
             } else {
-              resolve25(is);
+              resolve26(is);
             }
           });
         });
@@ -7547,27 +7547,27 @@ var require_which = __commonJS({
         opt = {};
       const { pathEnv, pathExt, pathExtExe } = getPathInfo(cmd, opt);
       const found = [];
-      const step = (i) => new Promise((resolve25, reject) => {
+      const step = (i) => new Promise((resolve26, reject) => {
         if (i === pathEnv.length)
-          return opt.all && found.length ? resolve25(found) : reject(getNotFoundError(cmd));
+          return opt.all && found.length ? resolve26(found) : reject(getNotFoundError(cmd));
         const ppRaw = pathEnv[i];
         const pathPart = /^".*"$/.test(ppRaw) ? ppRaw.slice(1, -1) : ppRaw;
         const pCmd = path4.join(pathPart, cmd);
         const p = !pathPart && /^\.[\\\/]/.test(cmd) ? cmd.slice(0, 2) + pCmd : pCmd;
-        resolve25(subStep(p, i, 0));
+        resolve26(subStep(p, i, 0));
       });
-      const subStep = (p, i, ii) => new Promise((resolve25, reject) => {
+      const subStep = (p, i, ii) => new Promise((resolve26, reject) => {
         if (ii === pathExt.length)
-          return resolve25(step(i + 1));
+          return resolve26(step(i + 1));
         const ext = pathExt[ii];
         isexe(p + ext, { pathExt: pathExtExe }, (er, is) => {
           if (!er && is) {
             if (opt.all)
               found.push(p + ext);
             else
-              return resolve25(p + ext);
+              return resolve26(p + ext);
           }
-          return resolve25(subStep(p, i, ii + 1));
+          return resolve26(subStep(p, i, ii + 1));
         });
       });
       return cb ? step(0).then((res) => cb(null, res), cb) : step(0);
@@ -7985,12 +7985,12 @@ var require_content_type = __commonJS({
 
 // dist/scripts/research-to-work-cli.js
 import { readFileSync as readFileSync39 } from "node:fs";
-import { resolve as resolve24 } from "node:path";
+import { resolve as resolve25 } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // dist/application/research-to-work.js
 import { createHash as createHash2, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 // dist/project-hub/contract-support.js
@@ -8368,6 +8368,16 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
     }
   };
 }
+function restoreDisplacedReceiptLock(displaced, lockPath) {
+  if (existsSync(lockPath))
+    return;
+  try {
+    mkdirSync(lockPath);
+    linkSync(join(displaced, LOCK_METADATA_NAME), join(lockPath, LOCK_METADATA_NAME));
+    rmSync(displaced, { recursive: true, force: true });
+  } catch {
+  }
+}
 function releaseReceiptLock(lockPath, ownerPayload) {
   const displaced = `${lockPath}.release-${randomUUID()}`;
   try {
@@ -8375,12 +8385,8 @@ function releaseReceiptLock(lockPath, ownerPayload) {
     const actual = readFileSync(join(displaced, LOCK_METADATA_NAME), "utf8");
     if (actual === ownerPayload)
       rmSync(displaced, { recursive: true, force: true });
-    else {
-      try {
-        renameSync(displaced, lockPath);
-      } catch {
-      }
-    }
+    else
+      restoreDisplacedReceiptLock(displaced, lockPath);
   } catch {
   }
 }
@@ -8401,10 +8407,7 @@ function withReceiptLock(vaultPath2, path4, fn) {
       renameSync(lockPath, displaced);
       const actual = readFileSync(join(displaced, LOCK_METADATA_NAME), "utf8");
       if (actual !== observed) {
-        try {
-          renameSync(displaced, lockPath);
-        } catch {
-        }
+        restoreDisplacedReceiptLock(displaced, lockPath);
         return false;
       }
       rmSync(displaced, { recursive: true, force: true });
@@ -9780,7 +9783,7 @@ function hasEvidenceCitation(citations, evidencePath) {
 
 // dist/application/cli-runtime.js
 import { existsSync as existsSync43 } from "node:fs";
-import { dirname as dirname31, join as join48, resolve as resolve23 } from "node:path";
+import { dirname as dirname31, join as join48, resolve as resolve24 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // dist/adapters/filesystem.js
@@ -10260,7 +10263,7 @@ var PythonWorker = class {
         diagnosticCode: PYTHON_WORKER_DIAGNOSTICS.busy
       });
     }
-    return new Promise((resolve25) => {
+    return new Promise((resolve26) => {
       let timedOut = false;
       let settled = false;
       let timeout;
@@ -10273,7 +10276,7 @@ var PythonWorker = class {
           clearTimeout(timeout);
         removeAbortListener?.();
         this.activeProcess = void 0;
-        resolve25(result);
+        resolve26(result);
       };
       const wrapper = isWindowsCommandWrapper(request.executable);
       const command = wrapper ? process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe" : request.executable;
@@ -14961,7 +14964,7 @@ function isSecretRefShape(value) {
   return Boolean(value && typeof value === "object" && !Array.isArray(value) && typeof value.provider === "string" && typeof value.locator === "string");
 }
 function delay(ms) {
-  return new Promise((resolve25) => setTimeout(resolve25, ms));
+  return new Promise((resolve26) => setTimeout(resolve26, ms));
 }
 function planMutation(input) {
   const definition = getDefinition(input.registry, input.key);
@@ -18213,19 +18216,25 @@ created: ${now2}
 };
 
 // dist/vault/store.js
-import { existsSync as existsSync10, mkdirSync as mkdirSync6, readFileSync as readFileSync10, readdirSync as readdirSync8, renameSync as renameSync6, rmSync as rmSync6, statSync as statSync6, realpathSync as realpathSync2, writeFileSync as writeFileSync5, appendFileSync } from "node:fs";
+import { existsSync as existsSync10, mkdirSync as mkdirSync6, readFileSync as readFileSync10, readdirSync as readdirSync8, linkSync as linkSync2, renameSync as renameSync6, rmSync as rmSync6, statSync as statSync6, realpathSync as realpathSync2, writeFileSync as writeFileSync5, appendFileSync } from "node:fs";
 import { dirname as dirname7, isAbsolute as isAbsolute5, join as join10, relative as relative5, resolve as resolve6 } from "node:path";
 import { randomUUID as randomUUID7 } from "node:crypto";
+function restoreDisplacedFileLock(displaced, lockPath) {
+  if (existsSync10(lockPath))
+    return;
+  try {
+    linkSync2(displaced, lockPath);
+    rmSync6(displaced, { force: true });
+  } catch {
+  }
+}
 function displaceLockIfUnchanged(lockPath, expected) {
   const displaced = `${lockPath}.stale-${randomUUID7()}`;
   try {
     renameSync6(lockPath, displaced);
     const actual = readFileSync10(displaced, "utf-8");
     if (actual !== expected) {
-      try {
-        renameSync6(displaced, lockPath);
-      } catch {
-      }
+      restoreDisplacedFileLock(displaced, lockPath);
       return false;
     }
     rmSync6(displaced, { force: true });
@@ -18241,12 +18250,8 @@ function releaseOwnedLock(lockPath, ownerPayload) {
     const actual = readFileSync10(displaced, "utf-8");
     if (actual === ownerPayload)
       rmSync6(displaced, { force: true });
-    else {
-      try {
-        renameSync6(displaced, lockPath);
-      } catch {
-      }
-    }
+    else
+      restoreDisplacedFileLock(displaced, lockPath);
   } catch {
   }
 }
@@ -22764,8 +22769,8 @@ function withFileLock2(lockPath, fn) {
 
 // dist/project/project.js
 import { randomUUID as randomUUID10 } from "node:crypto";
-import { existsSync as existsSync22, mkdirSync as mkdirSync14, readFileSync as readFileSync19, renameSync as renameSync7, rmSync as rmSync10, statSync as statSync11, writeFileSync as writeFileSync11 } from "node:fs";
-import { dirname as dirname13, join as join20 } from "node:path";
+import { existsSync as existsSync22, linkSync as linkSync3, mkdirSync as mkdirSync14, readFileSync as readFileSync19, realpathSync as realpathSync5, renameSync as renameSync7, rmSync as rmSync10, statSync as statSync11, writeFileSync as writeFileSync11 } from "node:fs";
+import { dirname as dirname13, isAbsolute as isAbsolute8, join as join20, relative as relative9, resolve as resolve12, sep as sep2 } from "node:path";
 
 // dist/project/multica-sync.js
 import { execFile as execFile3 } from "node:child_process";
@@ -22799,7 +22804,7 @@ var MANAGED_ISSUE_FIELDS = /* @__PURE__ */ new Set([
 ]);
 var NodeMulticaCommandPort = class {
   run(request) {
-    return new Promise((resolve25) => {
+    return new Promise((resolve26) => {
       execFile3(request.file, request.args, {
         cwd: request.cwd,
         env: request.env,
@@ -22810,7 +22815,7 @@ var NodeMulticaCommandPort = class {
         encoding: "utf8"
       }, (error2, stdout, stderr) => {
         const code = error2?.code;
-        resolve25({
+        resolve26({
           exitCode: typeof code === "number" ? code : error2 ? 1 : 0,
           stdout: String(stdout),
           stderr: String(stderr)
@@ -23335,16 +23340,22 @@ function safeSegment3(value, label) {
   }
   return trimmed;
 }
+function restoreDisplacedIssueLock(displaced, lockPath) {
+  if (existsSync22(lockPath))
+    return;
+  try {
+    linkSync3(displaced, lockPath);
+    rmSync10(displaced, { force: true });
+  } catch {
+  }
+}
 function displaceIssueLockIfUnchanged(lockPath, expected) {
   const displaced = `${lockPath}.stale-${randomUUID10()}`;
   try {
     renameSync7(lockPath, displaced);
     const actual = readFileSync19(displaced, "utf8");
     if (actual !== expected) {
-      try {
-        renameSync7(displaced, lockPath);
-      } catch {
-      }
+      restoreDisplacedIssueLock(displaced, lockPath);
       return false;
     }
     rmSync10(displaced, { force: true });
@@ -23360,19 +23371,32 @@ function releaseIssueLock(lockPath, ownerPayload) {
     const actual = readFileSync19(displaced, "utf8");
     if (actual === ownerPayload)
       rmSync10(displaced, { force: true });
-    else {
-      try {
-        renameSync7(displaced, lockPath);
-      } catch {
-      }
-    }
+    else
+      restoreDisplacedIssueLock(displaced, lockPath);
   } catch {
   }
 }
+function assertFallbackPathInsideVault(vaultPath2, fullPath2) {
+  const vaultReal = realpathSync5(resolve12(vaultPath2));
+  let existing = resolve12(fullPath2);
+  while (!existsSync22(existing)) {
+    const parent = dirname13(existing);
+    if (parent === existing)
+      break;
+    existing = parent;
+  }
+  const targetReal = realpathSync5(existing);
+  const rel = relative9(vaultReal, targetReal);
+  if (rel === ".." || rel.startsWith(`..${sep2}`) || isAbsolute8(rel)) {
+    throw makeErr(-32602, `Path escapes the vault: ${fullPath2}`);
+  }
+}
 var ISSUE_CREATE_LOCK_TTL_MS = 3e4;
-function withFileLock3(fullPath2, fn) {
-  mkdirSync14(dirname13(fullPath2), { recursive: true });
+function withFileLock3(vaultPath2, fullPath2, fn) {
+  assertFallbackPathInsideVault(vaultPath2, fullPath2);
   const lockPath = `${fullPath2}.lock`;
+  assertFallbackPathInsideVault(vaultPath2, lockPath);
+  mkdirSync14(dirname13(fullPath2), { recursive: true });
   const ownerPayload = JSON.stringify({ owner: `${process.pid}:${randomUUID10()}`, pid: process.pid, timestamp: Date.now() });
   let ownerWritten = false;
   const acquire = () => {
@@ -24079,7 +24103,7 @@ ${params.body.trim()}` : title;
           return { ok: true, entity: issueEntity(project, slug2), id: `${project}/${slug2}`, slug: slug2, path: path4 };
         };
         const lockPath = join20(issuesRoot(project), ".issue-create");
-        return store ? store.withLock(lockPath, create) : withFileLock3(join20(vaultPath2, lockPath), create);
+        return store ? store.withLock(lockPath, create) : withFileLock3(vaultPath2, join20(vaultPath2, lockPath), create);
       }
     },
     {
@@ -24351,7 +24375,7 @@ ${body}
 // dist/project/project-hub.js
 import { createHash as createHash31 } from "node:crypto";
 import { existsSync as existsSync31, readdirSync as readdirSync18, readFileSync as readFileSync28, statSync as statSync16 } from "node:fs";
-import { join as join33, relative as relative13 } from "node:path";
+import { join as join33, relative as relative14 } from "node:path";
 
 // ../packages/agent-domain/dist/src/canonical.js
 import { createHash as createHash16 } from "node:crypto";
@@ -25405,7 +25429,7 @@ async function readOwnerId(lockPath) {
   return typeof raw.ownerId === "string" ? raw.ownerId : null;
 }
 function delay2(ms) {
-  return new Promise((resolve25) => setTimeout(resolve25, ms));
+  return new Promise((resolve26) => setTimeout(resolve26, ms));
 }
 
 // ../packages/agent-domain/dist/src/collaboration-validation.js
@@ -28264,7 +28288,7 @@ var AgentDomainService = class {
 
 // dist/usage/ledger.js
 import { existsSync as existsSync23, mkdirSync as mkdirSync15, readFileSync as readFileSync20, readdirSync as readdirSync13, writeFileSync as writeFileSync12 } from "node:fs";
-import { dirname as dirname18, join as join25, relative as relative9, resolve as resolve12, sep as sep2 } from "node:path";
+import { dirname as dirname18, join as join25, relative as relative10, resolve as resolve13, sep as sep3 } from "node:path";
 
 // dist/usage/canonical.js
 import { createHash as createHash17 } from "node:crypto";
@@ -28536,7 +28560,7 @@ function eventBytes(event) {
 `;
 }
 function normalizeStorageKey(value) {
-  return value.split(sep2).join("/");
+  return value.split(sep3).join("/");
 }
 function usageEventStorageKey(idempotencyKey) {
   const digest8 = usageEventId(idempotencyKey).slice("usage/".length);
@@ -28548,7 +28572,7 @@ var UsageLedger = class {
   constructor(root) {
     if (!root)
       throw new TypeError("Usage ledger root is required");
-    this.#root = resolve12(root);
+    this.#root = resolve13(root);
   }
   append(value) {
     const event = validateUsageEvent(value);
@@ -28592,7 +28616,7 @@ var UsageLedger = class {
       return [];
     const targets = readdirSync13(eventsRoot, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".json")).map((entry) => join25(entry.parentPath, entry.name)).sort((left, right) => left.localeCompare(right));
     return targets.map((target) => {
-      const digest8 = target.slice(target.lastIndexOf(sep2) + 1, -".json".length);
+      const digest8 = target.slice(target.lastIndexOf(sep3) + 1, -".json".length);
       return this.#readStoredEvent(target, `usage/${digest8}`);
     });
   }
@@ -28600,7 +28624,7 @@ var UsageLedger = class {
     return join25(this.#root, ...usageEventStorageKey(idempotencyKey).split("/"));
   }
   #storageKey(target) {
-    const key = normalizeStorageKey(relative9(this.#root, target));
+    const key = normalizeStorageKey(relative10(this.#root, target));
     if (!key || key.startsWith("../") || key === "..") {
       throw new TypeError("Usage storage key escaped the ledger root");
     }
@@ -29564,8 +29588,8 @@ var HostCapabilityStore = class {
     }).sort((left, right) => left.planId.localeCompare(right.planId));
   }
   approveAssignmentPlan(input) {
-    const relative22 = relativeFile("assignments", input.planId);
-    const absolute = join26(this.vaultPath, ...relative22.split("/"));
+    const relative23 = relativeFile("assignments", input.planId);
+    const absolute = join26(this.vaultPath, ...relative23.split("/"));
     const lock2 = `${absolute}.lock`;
     mkdirSync16(dirname19(absolute), { recursive: true });
     let lockHandle;
@@ -29584,7 +29608,7 @@ var HostCapabilityStore = class {
         return {
           value: current,
           fingerprint: currentFingerprint,
-          storageKey: relative22,
+          storageKey: relative23,
           replayed: true
         };
       }
@@ -29622,7 +29646,7 @@ var HostCapabilityStore = class {
       return {
         value: structuredClone(approved),
         fingerprint: fingerprintContract(approved),
-        storageKey: relative22,
+        storageKey: relative23,
         replayed: false
       };
     } finally {
@@ -29631,8 +29655,8 @@ var HostCapabilityStore = class {
     }
   }
   #create(kind, logicalId, value) {
-    const relative22 = relativeFile(kind, logicalId);
-    const absolute = join26(this.vaultPath, ...relative22.split("/"));
+    const relative23 = relativeFile(kind, logicalId);
+    const absolute = join26(this.vaultPath, ...relative23.split("/"));
     const bytes = `${canonicalJson6(value)}
 `;
     mkdirSync16(dirname19(absolute), { recursive: true });
@@ -29641,7 +29665,7 @@ var HostCapabilityStore = class {
       return {
         value: structuredClone(value),
         fingerprint: fingerprintContract(value),
-        storageKey: relative22,
+        storageKey: relative23,
         replayed: false
       };
     } catch (error2) {
@@ -29654,22 +29678,22 @@ var HostCapabilityStore = class {
       return {
         value: structuredClone(existing),
         fingerprint: fingerprintContract(existing),
-        storageKey: relative22,
+        storageKey: relative23,
         replayed: true
       };
     }
   }
   #read(kind, logicalId) {
-    const relative22 = relativeFile(kind, logicalId);
-    const absolute = join26(this.vaultPath, ...relative22.split("/"));
+    const relative23 = relativeFile(kind, logicalId);
+    const absolute = join26(this.vaultPath, ...relative23.split("/"));
     if (!existsSync24(absolute)) {
       throw new HostCapabilityStoreError("not_found", `${logicalId} is not registered`, logicalId);
     }
     return this.#parseFile(absolute, logicalId);
   }
   #list(kind) {
-    const relative22 = `${HOST_CAPABILITY_RELATIVE_ROOT}/${kind}`;
-    const absolute = join26(this.vaultPath, ...relative22.split("/"));
+    const relative23 = `${HOST_CAPABILITY_RELATIVE_ROOT}/${kind}`;
+    const absolute = join26(this.vaultPath, ...relative23.split("/"));
     if (!existsSync24(absolute))
       return [];
     return readdirSync14(absolute, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".json")).map((entry) => entry.name).sort().map((name) => this.#parseFile(join26(absolute, name), `${kind}/${name}`));
@@ -29972,7 +29996,7 @@ function validateProjectHubProjectionInput(value) {
 // dist/project-hub/production.js
 import { createHash as createHash24 } from "node:crypto";
 import { existsSync as existsSync25, readFileSync as readFileSync22, readdirSync as readdirSync15, statSync as statSync12 } from "node:fs";
-import { isAbsolute as isAbsolute8, join as join27, relative as relative10, resolve as resolve13 } from "node:path";
+import { isAbsolute as isAbsolute9, join as join27, relative as relative11, resolve as resolve14 } from "node:path";
 
 // ../packages/visual-workspace/dist/src/canonical.js
 import { createHash as createHash20 } from "node:crypto";
@@ -33384,15 +33408,15 @@ function projectSlug2(projectId3) {
   return match2[1];
 }
 function assertConfiguredVault(configured, requested) {
-  const expected = resolve13(configured);
-  const actual = resolve13(requested);
-  if (!isAbsolute8(expected) || !isAbsolute8(actual) || expected !== actual) {
+  const expected = resolve14(configured);
+  const actual = resolve14(requested);
+  if (!isAbsolute9(expected) || !isAbsolute9(actual) || expected !== actual) {
     throw new Error("Project Hub loader vault does not match its production binding");
   }
 }
 function vaultRelative(vaultRoot, path4) {
-  const value = relative10(vaultRoot, path4).replaceAll("\\", "/");
-  if (!value || value.startsWith("../") || isAbsolute8(value))
+  const value = relative11(vaultRoot, path4).replaceAll("\\", "/");
+  if (!value || value.startsWith("../") || isAbsolute9(value))
     return void 0;
   return value;
 }
@@ -33652,8 +33676,8 @@ function diagnosticProblemReport(candidate) {
   };
 }
 function createProductionProjectHubIntegration(options) {
-  const vaultRoot = resolve13(options.vaultPath);
-  if (!isAbsolute8(vaultRoot))
+  const vaultRoot = resolve14(options.vaultPath);
+  if (!isAbsolute9(vaultRoot))
     throw new Error("Project Hub vault path must be absolute");
   const executor = new ProblemIntakeExecutor(options.problemIntake);
   const diagnostics3 = /* @__PURE__ */ new Map();
@@ -34355,11 +34379,11 @@ function recoveryApplyWriteTargets(ctx, params) {
   ];
 }
 function deferred() {
-  let resolve25;
+  let resolve26;
   const promise2 = new Promise((complete) => {
-    resolve25 = complete;
+    resolve26 = complete;
   });
-  return { promise: promise2, resolve: resolve25 };
+  return { promise: promise2, resolve: resolve26 };
 }
 function unknownFromTokenClaim(claim) {
   return { ...claim, state: "outcome-unknown", receipt: null };
@@ -35869,11 +35893,11 @@ function validateWorkflowAgentLeaveRequestV2(value) {
 }
 var inFlight = /* @__PURE__ */ new Map();
 function deferred2() {
-  let resolve25;
+  let resolve26;
   const promise2 = new Promise((complete) => {
-    resolve25 = complete;
+    resolve26 = complete;
   });
-  return { promise: promise2, resolve: resolve25 };
+  return { promise: promise2, resolve: resolve26 };
 }
 function actorFromContext3(ctx) {
   return identity(ctx.config.collaboration?.actor ?? process.env.VAULT_MIND_ACTOR ?? "agent", "authenticated actor", /^[A-Za-z0-9][A-Za-z0-9._-]*$/u);
@@ -39167,8 +39191,8 @@ import { createHash as createHash28 } from "node:crypto";
 var PROJECT_ID7 = /^project\/[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])$/u;
 var ISO2 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u;
 var SAFE_AGENT = /^[a-z0-9][a-z0-9-]{0,127}$/u;
-function vaultPath(vault, relative22) {
-  return join30(vault, ...relative22.split("/"));
+function vaultPath(vault, relative23) {
+  return join30(vault, ...relative23.split("/"));
 }
 function slug(projectId3) {
   return PROJECT_ID7.test(projectId3) ? projectId3.slice("project/".length) : null;
@@ -39520,7 +39544,7 @@ function createWorkflowReadModel(vault) {
 // dist/source/source.js
 import { createHash as createHash30 } from "node:crypto";
 import { existsSync as existsSync30, mkdirSync as mkdirSync20, readFileSync as readFileSync27, rmSync as rmSync15, statSync as statSync15, writeFileSync as writeFileSync17 } from "node:fs";
-import { basename as basename9, dirname as dirname23, extname as extname2, join as join32, relative as relative12, isAbsolute as pathIsAbsolute } from "node:path";
+import { basename as basename9, dirname as dirname23, extname as extname2, join as join32, relative as relative13, isAbsolute as pathIsAbsolute } from "node:path";
 
 // dist/toolchain/provider-contracts.js
 function openCliDiscoveryCommand(surface, target) {
@@ -39888,7 +39912,7 @@ function makeIngestOps() {
 import { createHash as createHash29, randomUUID as randomUUID19 } from "node:crypto";
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { existsSync as existsSync29, mkdirSync as mkdirSync19, readFileSync as readFileSync26, renameSync as renameSync10, rmSync as rmSync14, statSync as statSync14, writeFileSync as writeFileSync16 } from "node:fs";
-import { basename as basename8, dirname as dirname22, extname, join as join31, relative as relative11, resolve as resolve14 } from "node:path";
+import { basename as basename8, dirname as dirname22, extname, join as join31, relative as relative12, resolve as resolve15 } from "node:path";
 var RUN_ROOT3 = "_llmwiki/ingest-runs/v1";
 var ARTIFACT_ROOT = "_llmwiki/ingest-artifacts/v1";
 var ACTIVE_ROOT = "_llmwiki/ingest-active/v1";
@@ -40515,10 +40539,10 @@ function resolveInside(vaultPath2, relativePath3) {
   if (!relativePath3 || relativePath3.split(/[\\/]/).some((part) => part === ".." || part === ".")) {
     throw badRequest("Invalid vault-relative Source path");
   }
-  const root = resolve14(vaultPath2);
-  const full = resolve14(root, relativePath3);
-  const rel = relative11(root, full);
-  if (rel.startsWith("..") || resolve14(rel) === rel)
+  const root = resolve15(vaultPath2);
+  const full = resolve15(root, relativePath3);
+  const rel = relative12(root, full);
+  if (rel.startsWith("..") || resolve15(rel) === rel)
     throw badRequest("Source path escapes vault");
   return full;
 }
@@ -40964,7 +40988,7 @@ function normalizeVaultRelPath(vaultPath2, input) {
   if (PROTECTED_DIRS4.has(top))
     throw badRequest(`protected path: ${top}`);
   const full = join32(vaultPath2, normalized2.replace(/\//g, "\\"));
-  const rel = relative12(vaultPath2, full);
+  const rel = relative13(vaultPath2, full);
   if (rel.startsWith("..") || pathIsAbsolute(rel))
     throw badRequest("vaultPath escapes vault");
   return normalized2;
@@ -41171,7 +41195,7 @@ function filesBelow2(vaultPath2, root) {
         visit(fullPath2);
       else if (entry.isFile()) {
         out.push({
-          path: relative13(vaultPath2, fullPath2).replaceAll("\\", "/"),
+          path: relative14(vaultPath2, fullPath2).replaceAll("\\", "/"),
           modifiedAt: statSync16(fullPath2).mtime.toISOString()
         });
       }
@@ -41806,7 +41830,7 @@ function sourceEvidenceItems(vaultPath2, projectId3) {
       const searchableText = safeSearchText(body, "source evidence text", 16 * 1024);
       if (!searchableText)
         continue;
-      const evidencePath = relative13(vaultPath2, full).replaceAll("\\", "/");
+      const evidencePath = relative14(vaultPath2, full).replaceAll("\\", "/");
       items.push({
         itemId: `evidence/${source.id}/${entry.name.slice(0, -3)}`,
         itemType: "evidence",
@@ -42002,7 +42026,7 @@ function makeProjectHubOps(registry3, settingsService, options = {}) {
 
 // dist/conversation/conversation.js
 import { existsSync as existsSync32, mkdirSync as mkdirSync21, readdirSync as readdirSync19, readFileSync as readFileSync29, rmSync as rmSync16, statSync as statSync17, writeFileSync as writeFileSync18 } from "node:fs";
-import { basename as basename10, dirname as dirname24, join as join34, resolve as resolve15, sep as sep3 } from "node:path";
+import { basename as basename10, dirname as dirname24, join as join34, resolve as resolve16, sep as sep4 } from "node:path";
 var DEFAULT_ACTOR2 = "agent";
 var LOCK_TTL_MS4 = 6e4;
 function withFileLock5(fullPath2, fn) {
@@ -42110,9 +42134,9 @@ function normalizeVaultRelPath2(path4) {
   return normalized2;
 }
 function ensureInsideVault(vaultPath2, relPath) {
-  const root = resolve15(vaultPath2);
-  const fullPath2 = resolve15(vaultPath2, relPath);
-  const rootPrefix = root.endsWith(sep3) ? root : root + sep3;
+  const root = resolve16(vaultPath2);
+  const fullPath2 = resolve16(vaultPath2, relPath);
+  const rootPrefix = root.endsWith(sep4) ? root : root + sep4;
   if (fullPath2 !== root && !fullPath2.startsWith(rootPrefix))
     throw makeErr(-32602, "path traversal blocked");
   return fullPath2;
@@ -42359,25 +42383,25 @@ function isActivelyIndexing(status) {
   return status === "in_progress" || status === "indexing_background";
 }
 function withTimeout(promise2, ms, onTimeout) {
-  return new Promise((resolve25) => {
+  return new Promise((resolve26) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
-        resolve25(onTimeout);
+        resolve26(onTimeout);
       }
     }, ms);
     promise2.then((value) => {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        resolve25(value);
+        resolve26(value);
       }
     }, () => {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        resolve25(onTimeout);
+        resolve26(onTimeout);
       }
     });
   });
@@ -58761,7 +58785,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve25) => setTimeout(resolve25, pollInterval));
+        await new Promise((resolve26) => setTimeout(resolve26, pollInterval));
         options?.signal?.throwIfAborted();
       }
     } catch (error2) {
@@ -58778,7 +58802,7 @@ var Protocol = class {
    */
   request(request, resultSchema, options) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
-    return new Promise((resolve25, reject) => {
+    return new Promise((resolve26, reject) => {
       const earlyReject = (error2) => {
         reject(error2);
       };
@@ -58856,7 +58880,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve25(parseResult.data);
+            resolve26(parseResult.data);
           }
         } catch (error2) {
           reject(error2);
@@ -59117,12 +59141,12 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve25, reject) => {
+    return new Promise((resolve26, reject) => {
       if (signal.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve25, interval);
+      const timeoutId = setTimeout(resolve26, interval);
       signal.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
@@ -60073,7 +60097,7 @@ var StdioClientTransport = class {
     if (this._process) {
       throw new Error("StdioClientTransport already started! If using Client class, note that connect() calls start() automatically.");
     }
-    return new Promise((resolve25, reject) => {
+    return new Promise((resolve26, reject) => {
       this._process = (0, import_cross_spawn.default)(this._serverParams.command, this._serverParams.args ?? [], {
         // merge default env with server env because mcp server needs some env vars
         env: {
@@ -60090,7 +60114,7 @@ var StdioClientTransport = class {
         this.onerror?.(error2);
       });
       this._process.on("spawn", () => {
-        resolve25();
+        resolve26();
       });
       this._process.on("close", (_code) => {
         this._process = void 0;
@@ -60155,22 +60179,22 @@ var StdioClientTransport = class {
     if (this._process) {
       const processToClose = this._process;
       this._process = void 0;
-      const closePromise = new Promise((resolve25) => {
+      const closePromise = new Promise((resolve26) => {
         processToClose.once("close", () => {
-          resolve25();
+          resolve26();
         });
       });
       try {
         processToClose.stdin?.end();
       } catch {
       }
-      await Promise.race([closePromise, new Promise((resolve25) => setTimeout(resolve25, 2e3).unref())]);
+      await Promise.race([closePromise, new Promise((resolve26) => setTimeout(resolve26, 2e3).unref())]);
       if (processToClose.exitCode === null) {
         try {
           processToClose.kill("SIGTERM");
         } catch {
         }
-        await Promise.race([closePromise, new Promise((resolve25) => setTimeout(resolve25, 2e3).unref())]);
+        await Promise.race([closePromise, new Promise((resolve26) => setTimeout(resolve26, 2e3).unref())]);
       }
       if (processToClose.exitCode === null) {
         try {
@@ -60182,15 +60206,15 @@ var StdioClientTransport = class {
     this._readBuffer.clear();
   }
   send(message) {
-    return new Promise((resolve25) => {
+    return new Promise((resolve26) => {
       if (!this._process?.stdin) {
         throw new Error("Not connected");
       }
       const json2 = serializeMessage(message);
       if (this._process.stdin.write(json2)) {
-        resolve25();
+        resolve26();
       } else {
-        this._process.stdin.once("drain", resolve25);
+        this._process.stdin.once("drain", resolve26);
       }
     });
   }
@@ -61739,7 +61763,7 @@ function createDefaultHostCapabilityTransportFactory(options = {}) {
 // dist/agent-domain/legacy-migration.js
 import { createHash as createHash33 } from "node:crypto";
 import { existsSync as existsSync35, readFileSync as readFileSync31, readdirSync as readdirSync21, statSync as statSync20 } from "node:fs";
-import { basename as basename11, join as join39, relative as relative14 } from "node:path";
+import { basename as basename11, join as join39, relative as relative15 } from "node:path";
 var MIGRATION_SCHEMA_VERSION = 1;
 var UNSAFE_SHARED_TEXT = [
   /(?:api|access|auth|lease|handoff|refresh)[-_ ]?(?:key|token|secret)\s*[:=]\s*\S+/i,
@@ -63913,8 +63937,8 @@ function makeAgentDomainOps(vaultPath2, workflowOptions = {}) {
 
 // dist/visual-workspace/operations.js
 import { createHash as createHash36, randomUUID as randomUUID21 } from "node:crypto";
-import { existsSync as existsSync38, mkdirSync as mkdirSync23, readFileSync as readFileSync34, readdirSync as readdirSync24, realpathSync as realpathSync5, renameSync as renameSync12, rmSync as rmSync18, writeFileSync as writeFileSync20 } from "node:fs";
-import { basename as basename13, dirname as dirname26, isAbsolute as isAbsolute9, join as join42, relative as relative15, resolve as resolve16 } from "node:path";
+import { existsSync as existsSync38, mkdirSync as mkdirSync23, readFileSync as readFileSync34, readdirSync as readdirSync24, realpathSync as realpathSync6, renameSync as renameSync12, rmSync as rmSync18, writeFileSync as writeFileSync20 } from "node:fs";
+import { basename as basename13, dirname as dirname26, isAbsolute as isAbsolute10, join as join42, relative as relative16, resolve as resolve17 } from "node:path";
 
 // dist/visual-workspace/template-import-reader.js
 import { createHash as createHash35 } from "node:crypto";
@@ -64015,10 +64039,10 @@ function visualPath(vaultPath2, projectValue, pathValue, operation, mustExist = 
   if (!path4.startsWith(prefix) || path4.length <= prefix.length || !path4.endsWith(".md") || path4.slice(prefix.length).startsWith(".llmwiki/")) {
     throw badRequest(`path must be a Markdown file under ${prefix} and outside the receipt namespace`);
   }
-  const vaultRoot = realpathSync5(resolve16(vaultPath2));
-  const fullPath2 = resolve16(vaultRoot, path4);
-  const rel = relative15(vaultRoot, fullPath2);
-  if (rel.startsWith("..") || isAbsolute9(rel))
+  const vaultRoot = realpathSync6(resolve17(vaultPath2));
+  const fullPath2 = resolve17(vaultRoot, path4);
+  const rel = relative16(vaultRoot, fullPath2);
+  if (rel.startsWith("..") || isAbsolute10(rel))
     throw badRequest("path escapes the vault");
   if (mustExist) {
     assertExistingRealPathInsideVault(vaultRoot, fullPath2);
@@ -64032,16 +64056,16 @@ function visualPath(vaultPath2, projectValue, pathValue, operation, mustExist = 
 function assertExistingRealPathInsideVault(vaultRoot, fullPath2) {
   if (!existsSync38(fullPath2))
     throw notFound(`Mind map not found: ${basename13(fullPath2)}`);
-  const realTarget = realpathSync5(fullPath2);
-  const rel = relative15(vaultRoot, realTarget);
-  if (rel.startsWith("..") || isAbsolute9(rel))
+  const realTarget = realpathSync6(fullPath2);
+  const rel = relative16(vaultRoot, realTarget);
+  if (rel.startsWith("..") || isAbsolute10(rel))
     throw badRequest("path escapes the vault through a symbolic link");
 }
 function safeFuturePath(vaultPath2, relativePath3) {
-  const vaultRoot = realpathSync5(resolve16(vaultPath2));
-  const fullPath2 = resolve16(vaultRoot, relativePath3);
-  const rel = relative15(vaultRoot, fullPath2);
-  if (rel.startsWith("..") || isAbsolute9(rel))
+  const vaultRoot = realpathSync6(resolve17(vaultPath2));
+  const fullPath2 = resolve17(vaultRoot, relativePath3);
+  const rel = relative16(vaultRoot, fullPath2);
+  if (rel.startsWith("..") || isAbsolute10(rel))
     throw badRequest("path escapes the vault");
   let ancestor = dirname26(fullPath2);
   while (!existsSync38(ancestor)) {
@@ -64050,9 +64074,9 @@ function safeFuturePath(vaultPath2, relativePath3) {
       throw badRequest("path escapes the vault");
     ancestor = parent;
   }
-  const realAncestor = realpathSync5(ancestor);
-  const ancestorRel = relative15(vaultRoot, realAncestor);
-  if (ancestorRel.startsWith("..") || isAbsolute9(ancestorRel)) {
+  const realAncestor = realpathSync6(ancestor);
+  const ancestorRel = relative16(vaultRoot, realAncestor);
+  if (ancestorRel.startsWith("..") || isAbsolute10(ancestorRel)) {
     throw badRequest("path escapes the vault through a symbolic link");
   }
   return fullPath2;
@@ -64081,10 +64105,10 @@ function readVaultSource(vaultPath2, pathValue, readContent = true) {
   } catch (error2) {
     throw translateVisualError(error2);
   }
-  const vaultRoot = realpathSync5(resolve16(vaultPath2));
-  const fullPath2 = resolve16(vaultRoot, path4);
-  const rel = relative15(vaultRoot, fullPath2);
-  if (rel.startsWith("..") || isAbsolute9(rel))
+  const vaultRoot = realpathSync6(resolve17(vaultPath2));
+  const fullPath2 = resolve17(vaultRoot, path4);
+  const rel = relative16(vaultRoot, fullPath2);
+  if (rel.startsWith("..") || isAbsolute10(rel))
     throw badRequest("context.path escapes the vault");
   assertExistingRealPathInsideVault(vaultRoot, fullPath2);
   return { path: path4, source: readContent ? readFileSync34(fullPath2, "utf8") : "" };
@@ -64621,7 +64645,7 @@ function makeVisualWorkspaceOps(vaultPath2) {
           };
         }
         if (kind === "project") {
-          const issueRoot = resolve16(vaultPath2, `01-Projects/${project.slug}/issues`);
+          const issueRoot = resolve17(vaultPath2, `01-Projects/${project.slug}/issues`);
           const issueNames = existsSync38(issueRoot) ? readdirSync24(issueRoot, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".md")).map((entry) => entry.name.replace(/\.md$/i, "")).sort() : [];
           const rootId = stableVisualId("project", project.projectId);
           const nodes = [
@@ -64668,7 +64692,7 @@ function makeVisualWorkspaceOps(vaultPath2) {
           const embeddedTargetPath = targetPathForContext(project.slug, read.sourcePath);
           const targetIsManagedProjectMap = read.sourcePath.startsWith(`01-Projects/${project.slug}/maps/`);
           const targetPath2 = targetIsManagedProjectMap ? read.sourcePath : embeddedTargetPath;
-          const existingTarget2 = existsSync38(resolve16(vaultPath2, targetPath2)) && targetPath2 !== read.sourcePath ? readVisualMap(visualPath(vaultPath2, project.projectId, targetPath2, "visual.context.read")) : void 0;
+          const existingTarget2 = existsSync38(resolve17(vaultPath2, targetPath2)) && targetPath2 !== read.sourcePath ? readVisualMap(visualPath(vaultPath2, project.projectId, targetPath2, "visual.context.read")) : void 0;
           return {
             projectId: project.projectId,
             context: { kind, path: read.sourcePath, sourceLabel: read.sourcePath },
@@ -64689,7 +64713,7 @@ function makeVisualWorkspaceOps(vaultPath2) {
           throw badRequest("The selected source cannot be represented as a mind map");
         const document = provisionalDocument(read.adoptionCandidate);
         const targetPath = targetPathForContext(project.slug, read.sourcePath);
-        const existingTarget = existsSync38(resolve16(vaultPath2, targetPath)) ? readVisualMap(visualPath(vaultPath2, project.projectId, targetPath, "visual.context.read")) : void 0;
+        const existingTarget = existsSync38(resolve17(vaultPath2, targetPath)) ? readVisualMap(visualPath(vaultPath2, project.projectId, targetPath, "visual.context.read")) : void 0;
         return {
           projectId: project.projectId,
           context: { kind, path: read.sourcePath, sourceLabel: read.sourcePath },
@@ -64913,7 +64937,7 @@ function makeAdapterGraphOps(registry3) {
 }
 
 // dist/problem-intake/obc-runner.js
-import { isAbsolute as isAbsolute10, relative as relative16, resolve as resolve17 } from "node:path";
+import { isAbsolute as isAbsolute11, relative as relative17, resolve as resolve18 } from "node:path";
 
 // dist/problem-intake/obc-adapter.js
 var OBC_CODES = /* @__PURE__ */ new Set([
@@ -65058,12 +65082,12 @@ function createExecFileObcRunner(options = {}) {
 function vaultRelativeEvidencePath(vaultPath2, candidate) {
   if (typeof candidate !== "string" || !candidate.trim())
     return candidate;
-  const normalizedVault = resolve17(vaultPath2);
-  const normalizedCandidate = resolve17(candidate);
-  if (!isAbsolute10(candidate))
+  const normalizedVault = resolve18(vaultPath2);
+  const normalizedCandidate = resolve18(candidate);
+  if (!isAbsolute11(candidate))
     return candidate.replaceAll("\\", "/");
-  const rel = relative16(normalizedVault, normalizedCandidate);
-  if (rel.startsWith("..") || isAbsolute10(rel)) {
+  const rel = relative17(normalizedVault, normalizedCandidate);
+  if (rel.startsWith("..") || isAbsolute11(rel)) {
     throw new ProblemIntakeExecutionError("INVALID_INPUT", "OBC returned diagnostic evidence outside the configured vault");
   }
   return rel.replaceAll("\\", "/");
@@ -65455,7 +65479,7 @@ function makeProblemIntakeOps(vaultPath2, dependencies, options = {}) {
 // dist/problem-intake/durable-store.js
 import { randomUUID as randomUUID22 } from "node:crypto";
 import { existsSync as existsSync39, mkdirSync as mkdirSync24, readFileSync as readFileSync35, readdirSync as readdirSync25, renameSync as renameSync13, rmSync as rmSync19, writeFileSync as writeFileSync21 } from "node:fs";
-import { basename as basename14, dirname as dirname27, isAbsolute as isAbsolute11, join as join43, relative as relative17, resolve as resolve18 } from "node:path";
+import { basename as basename14, dirname as dirname27, isAbsolute as isAbsolute12, join as join43, relative as relative18, resolve as resolve19 } from "node:path";
 var PROJECT_RE2 = /^project\/([a-z0-9][a-z0-9-]*)$/;
 var SHA_RE = /^sha256:[0-9a-f]{64}$/;
 function projectSlug4(projectId3) {
@@ -65465,8 +65489,8 @@ function projectSlug4(projectId3) {
   return match2[1];
 }
 function assertInside(root, path4) {
-  const rel = relative17(root, path4);
-  if (!rel || rel.startsWith("..") || isAbsolute11(rel)) {
+  const rel = relative18(root, path4);
+  if (!rel || rel.startsWith("..") || isAbsolute12(rel)) {
     throw new Error("Problem Intake persistence path escapes the vault");
   }
 }
@@ -65513,8 +65537,8 @@ function observationFileName(id3) {
 var JsonFileProblemObservationRepository = class {
   #vaultRoot;
   constructor(vaultPath2) {
-    this.#vaultRoot = resolve18(vaultPath2);
-    if (!isAbsolute11(this.#vaultRoot))
+    this.#vaultRoot = resolve19(vaultPath2);
+    if (!isAbsolute12(this.#vaultRoot))
       throw new Error("Vault path must be absolute");
   }
   get(id3) {
@@ -65566,7 +65590,7 @@ var JsonFileProblemObservationRepository = class {
 var JsonFileLocalIssueReceiptStore = class {
   #vaultRoot;
   constructor(vaultPath2) {
-    this.#vaultRoot = resolve18(vaultPath2);
+    this.#vaultRoot = resolve19(vaultPath2);
   }
   get(projectId3, transitionTokenDigest2) {
     const path4 = this.#path(projectId3, transitionTokenDigest2);
@@ -65836,13 +65860,13 @@ function createUiWorkRunApprovalConfirmationAdapter(pairs = denyAllApprovalPairs
 
 // dist/contributions/contribution-policy.js
 import { lstat, readFile as readFile7, realpath } from "node:fs/promises";
-import { isAbsolute as isAbsolute14, relative as relative19, resolve as resolve20 } from "node:path";
+import { isAbsolute as isAbsolute15, relative as relative20, resolve as resolve21 } from "node:path";
 
 // dist/contributions/local-production.js
 import { randomUUID as randomUUID24 } from "node:crypto";
-import { existsSync as existsSync40, lstatSync, mkdirSync as mkdirSync25, mkdtempSync, readFileSync as readFileSync36, realpathSync as realpathSync6, rmSync as rmSync21, statSync as statSync21, symlinkSync, writeFileSync as writeFileSync23 } from "node:fs";
+import { existsSync as existsSync40, lstatSync, mkdirSync as mkdirSync25, mkdtempSync, readFileSync as readFileSync36, realpathSync as realpathSync7, rmSync as rmSync21, statSync as statSync21, symlinkSync, writeFileSync as writeFileSync23 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { basename as basename15, dirname as dirname28, isAbsolute as isAbsolute13, join as join45, relative as relative18, resolve as resolve19, sep as sep4 } from "node:path";
+import { basename as basename15, dirname as dirname28, isAbsolute as isAbsolute14, join as join45, relative as relative19, resolve as resolve20, sep as sep5 } from "node:path";
 
 // dist/contributions/gh-cli.js
 import { execFile as execFile4 } from "node:child_process";
@@ -65852,7 +65876,7 @@ import { tmpdir as tmpdir2 } from "node:os";
 import { join as join44 } from "node:path";
 var NodeExecFilePort = class {
   run(request) {
-    return new Promise((resolve25) => {
+    return new Promise((resolve26) => {
       execFile4(request.file, request.args, {
         cwd: request.cwd,
         env: request.env,
@@ -65863,7 +65887,7 @@ var NodeExecFilePort = class {
         encoding: "utf8"
       }, (error2, stdout, stderr) => {
         const code = error2?.code;
-        resolve25({
+        resolve26({
           exitCode: typeof code === "number" ? code : error2 ? 1 : 0,
           stdout: String(stdout),
           stderr: String(stderr)
@@ -66165,7 +66189,7 @@ var GhCliContributionTransport = class {
 };
 
 // dist/contributions/sanitize.js
-import { isAbsolute as isAbsolute12 } from "node:path";
+import { isAbsolute as isAbsolute13 } from "node:path";
 var MAX_TITLE = 200;
 var MAX_BODY = 16e3;
 var MAX_EVIDENCE = 20;
@@ -66250,7 +66274,7 @@ function sanitizeContent(input) {
 function assertSafeRelativePaths(paths, label) {
   return paths.map((value, index) => {
     const path4 = boundedString(value, `${label}[${index}]`, 500).replaceAll("\\", "/");
-    if (isAbsolute12(path4) || /^[A-Za-z]:\//.test(path4) || path4.startsWith("/") || path4.split("/").some((segment) => segment === ".." || !segment)) {
+    if (isAbsolute13(path4) || /^[A-Za-z]:\//.test(path4) || path4.startsWith("/") || path4.split("/").some((segment) => segment === ".." || !segment)) {
       throw new ContributionError("SECRET_OR_PATH_UNSAFE", `${label}[${index}] must be repository-relative`);
     }
     return path4;
@@ -66283,16 +66307,16 @@ var DEFAULT_MAX_TEST_OUTPUT_BYTES = 1e6;
 var DEFAULT_TEST_TIMEOUT_MS = 12e4;
 var MAX_COMMAND_LENGTH = 1e3;
 function isInside(root, candidate) {
-  const path4 = relative18(root, candidate);
-  return path4 === "" || !path4.startsWith(`..${sep4}`) && path4 !== ".." && !isAbsolute13(path4);
+  const path4 = relative19(root, candidate);
+  return path4 === "" || !path4.startsWith(`..${sep5}`) && path4 !== ".." && !isAbsolute14(path4);
 }
 function samePath(left, right) {
   const leftStat = statSync21(left, { bigint: true });
   const rightStat = statSync21(right, { bigint: true });
   if (leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino)
     return true;
-  const normalizedLeft = realpathSync6(left).replace(/[\\/]+$/, "");
-  const normalizedRight = realpathSync6(right).replace(/[\\/]+$/, "");
+  const normalizedLeft = realpathSync7(left).replace(/[\\/]+$/, "");
+  const normalizedRight = realpathSync7(right).replace(/[\\/]+$/, "");
   return process.platform === "win32" ? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase() : normalizedLeft === normalizedRight;
 }
 function boundedMessage(value) {
@@ -66381,7 +66405,7 @@ function createStrictTestCommandPolicy(allowedTestScripts = DEFAULT_TEST_SCRIPTS
       }
       const args = argv.slice(1);
       if (executable === "node" || executable === "node.exe") {
-        if (args[0] !== "--test" || args.some((arg) => arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print" || arg.startsWith("--test-reporter-destination") || isAbsolute13(arg) || arg.split(/[\\/]/).includes(".."))) {
+        if (args[0] !== "--test" || args.some((arg) => arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print" || arg.startsWith("--test-reporter-destination") || isAbsolute14(arg) || arg.split(/[\\/]/).includes(".."))) {
           throw new ContributionError("PR_UNAVAILABLE", "Node tests must use bounded node --test argv", {
             fallback: "submit_issue"
           });
@@ -66391,7 +66415,7 @@ function createStrictTestCommandPolicy(allowedTestScripts = DEFAULT_TEST_SCRIPTS
       const operation = args[0];
       const script = operation === "run" ? args[1] : operation;
       const scriptOffset = operation === "run" ? 2 : 1;
-      if (!script || !allowedScripts.has(script) || args.slice(scriptOffset).some((arg) => isAbsolute13(arg) || arg.split(/[\\/]/).includes("..") || /^(?:--prefix|--global|--location|--userconfig|--registry|--cache)(?:=|$)/.test(arg))) {
+      if (!script || !allowedScripts.has(script) || args.slice(scriptOffset).some((arg) => isAbsolute14(arg) || arg.split(/[\\/]/).includes("..") || /^(?:--prefix|--global|--location|--userconfig|--registry|--cache)(?:=|$)/.test(arg))) {
         throw new ContributionError("PR_UNAVAILABLE", "Package-manager tests must invoke an allowed reviewed script", { fallback: "submit_issue" });
       }
       return argv;
@@ -66461,19 +66485,19 @@ var LocalContributionArtifactRuntime = class {
     if (!/^project\/[a-z0-9][a-z0-9-]*$/.test(options.binding.projectId)) {
       throw new ContributionError("INVALID_INPUT", "binding.projectId must be canonical");
     }
-    if (!isAbsolute13(options.binding.localRepositoryPath)) {
+    if (!isAbsolute14(options.binding.localRepositoryPath)) {
       throw new ContributionError("INVALID_INPUT", "Workspace binding path must be absolute");
     }
-    const requestedPath = resolve19(options.binding.localRepositoryPath);
+    const requestedPath = resolve20(options.binding.localRepositoryPath);
     if (!existsSync40(requestedPath) || !lstatSync(requestedPath).isDirectory()) {
       throw new ContributionError("PR_UNAVAILABLE", "Workspace binding is unavailable", {
         fallback: "submit_issue"
       });
     }
-    this.sourcePath = realpathSync6(requestedPath);
+    this.sourcePath = realpathSync7(requestedPath);
     this.exec = options.exec ?? new NodeExecFilePort();
     this.gitPath = options.gitPath ?? "git";
-    this.tempRoot = options.tempRoot ? resolve19(options.tempRoot) : tmpdir3();
+    this.tempRoot = options.tempRoot ? resolve20(options.tempRoot) : tmpdir3();
     mkdirSync25(this.tempRoot, { recursive: true });
     this.commandPolicy = options.testCommandPolicy ?? createStrictTestCommandPolicy(options.allowedTestScripts);
     this.testTimeoutMs = options.testTimeoutMs ?? DEFAULT_TEST_TIMEOUT_MS;
@@ -66546,7 +66570,7 @@ var LocalContributionArtifactRuntime = class {
       if (!stat6.isFile() || stat6.isSymbolicLink()) {
         throw new ContributionError("PR_UNAVAILABLE", "Untracked contribution inputs must be regular files", { fallback: "submit_issue" });
       }
-      const canonicalSource = realpathSync6(source);
+      const canonicalSource = realpathSync7(source);
       if (!isInside(this.sourcePath, canonicalSource)) {
         throw new ContributionError("PR_UNAVAILABLE", "Untracked path escaped the workspace binding", {
           fallback: "submit_issue"
@@ -67007,11 +67031,11 @@ function parsePreparation(value, label) {
   };
 }
 async function readPolicyFile(vaultPath2) {
-  if (!isAbsolute14(vaultPath2)) {
+  if (!isAbsolute15(vaultPath2)) {
     throw new ContributionError("INVALID_INPUT", "vaultPath must be absolute");
   }
-  const vault = resolve20(vaultPath2);
-  const policyPath = resolve20(vault, POLICY_RELATIVE_PATH);
+  const vault = resolve21(vaultPath2);
+  const policyPath = resolve21(vault, POLICY_RELATIVE_PATH);
   let stat6;
   try {
     stat6 = await lstat(policyPath);
@@ -67026,8 +67050,8 @@ async function readPolicyFile(vaultPath2) {
     throw new ContributionError("PR_UNAVAILABLE", "Contribution policy must be a bounded regular file", { fallback: "submit_issue" });
   }
   const [realVault, realPolicy] = await Promise.all([realpath(vault), realpath(policyPath)]);
-  const containment = relative19(realVault, realPolicy);
-  if (containment.startsWith("..") || isAbsolute14(containment)) {
+  const containment = relative20(realVault, realPolicy);
+  if (containment.startsWith("..") || isAbsolute15(containment)) {
     throw new ContributionError("SECRET_OR_PATH_UNSAFE", "Contribution policy escaped the vault", { fallback: "submit_issue" });
   }
   let text8;
@@ -67100,7 +67124,7 @@ var CONTRIBUTION_RECEIPT_SCHEMA_VERSION = 1;
 // dist/contributions/receipts.js
 import { randomUUID as randomUUID25 } from "node:crypto";
 import { existsSync as existsSync41, mkdirSync as mkdirSync26, readFileSync as readFileSync37, renameSync as renameSync14, rmSync as rmSync22, writeFileSync as writeFileSync24 } from "node:fs";
-import { basename as basename16, dirname as dirname29, isAbsolute as isAbsolute15, join as join46, relative as relative20, resolve as resolve21 } from "node:path";
+import { basename as basename16, dirname as dirname29, isAbsolute as isAbsolute16, join as join46, relative as relative21, resolve as resolve22 } from "node:path";
 function receiptIdentity(receipt2) {
   return `${receipt2.planFingerprint}\0${receipt2.action}`;
 }
@@ -67138,8 +67162,8 @@ function atomicReplace3(path4, content) {
 var JsonFileContributionReceiptStore = class {
   root;
   constructor(rootPath) {
-    const root = resolve21(rootPath);
-    if (!isAbsolute15(root)) {
+    const root = resolve22(rootPath);
+    if (!isAbsolute16(root)) {
       throw new ContributionError("INVALID_INPUT", "Receipt root must be absolute");
     }
     this.root = root;
@@ -67159,18 +67183,18 @@ var JsonFileContributionReceiptStore = class {
     }
   }
   pathFor(receipt2) {
-    const path4 = resolve21(this.root, receiptFileName(receipt2));
-    const rel = relative20(this.root, path4);
-    if (rel.startsWith("..") || isAbsolute15(rel)) {
+    const path4 = resolve22(this.root, receiptFileName(receipt2));
+    const rel = relative21(this.root, path4);
+    if (rel.startsWith("..") || isAbsolute16(rel)) {
       throw new ContributionError("INVALID_INPUT", "Receipt path escapes its configured root");
     }
     return path4;
   }
   tokenPath(transitionTokenDigest2) {
-    const tokenDir = resolve21(this.root, ".tokens");
-    const path4 = resolve21(tokenDir, `${transitionTokenDigest2.slice("sha256:".length)}.json`);
-    const rel = relative20(this.root, path4);
-    if (rel.startsWith("..") || isAbsolute15(rel)) {
+    const tokenDir = resolve22(this.root, ".tokens");
+    const path4 = resolve22(tokenDir, `${transitionTokenDigest2.slice("sha256:".length)}.json`);
+    const rel = relative21(this.root, path4);
+    if (rel.startsWith("..") || isAbsolute16(rel)) {
       throw new ContributionError("INVALID_INPUT", "Token marker path escapes its configured root");
     }
     return path4;
@@ -67947,7 +67971,7 @@ function repositoryCandidateFromProjectContext(context) {
 }
 
 // dist/contributions/problem-bridge.js
-import { isAbsolute as isAbsolute16, relative as relative21, resolve as resolve22 } from "node:path";
+import { isAbsolute as isAbsolute17, relative as relative22, resolve as resolve23 } from "node:path";
 var MAX_DIFF_BYTES_DEFAULT2 = 128e3;
 var MAX_DIFF_BYTES_HARD2 = 1e6;
 var SAFE_REF_RE3 = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
@@ -68108,7 +68132,7 @@ function productionRuntime(options, repositoryMappingFingerprint) {
   return runtime;
 }
 function createProjectContextGovernedContributionPort(options) {
-  if (!isAbsolute16(options.vaultPath)) {
+  if (!isAbsolute17(options.vaultPath)) {
     throw new ContributionError("INVALID_INPUT", "vaultPath must be absolute");
   }
   const candidate = repositoryCandidateFromProjectContext(options.context);
@@ -68117,10 +68141,10 @@ function createProjectContextGovernedContributionPort(options) {
   if (runtime.transport.provider !== "github") {
     throw new ContributionError("PROVIDER_UNAVAILABLE", "Governed Project transport must be github");
   }
-  const vaultRoot = resolve22(options.vaultPath);
-  const receiptRoot = options.receiptRoot ? resolve22(options.receiptRoot) : resolve22(vaultRoot, options.context.roots.workOs, "projection-receipts", "external-contributions");
-  const receiptRelative = relative21(vaultRoot, receiptRoot);
-  if (options.receiptRoot && !isAbsolute16(options.receiptRoot) || !options.receiptRoot && (receiptRelative.startsWith("..") || isAbsolute16(receiptRelative))) {
+  const vaultRoot = resolve23(options.vaultPath);
+  const receiptRoot = options.receiptRoot ? resolve23(options.receiptRoot) : resolve23(vaultRoot, options.context.roots.workOs, "projection-receipts", "external-contributions");
+  const receiptRelative = relative22(vaultRoot, receiptRoot);
+  if (options.receiptRoot && !isAbsolute17(options.receiptRoot) || !options.receiptRoot && (receiptRelative.startsWith("..") || isAbsolute17(receiptRelative))) {
     throw new ContributionError("INVALID_INPUT", "Contribution receipt root is not governed");
   }
   const receipts = options.receipts ?? new JsonFileContributionReceiptStore(receiptRoot);
@@ -69843,8 +69867,8 @@ function makeAllOperations(deps) {
         mode: { type: "string", required: false, description: "Agent mode filter" }
       },
       handler: async (_ctx, params) => {
-        const { resolve: resolve25 } = await import("node:path");
-        const evaluatePy = resolve25(compilerPath, "evaluate.py");
+        const { resolve: resolve26 } = await import("node:path");
+        const evaluatePy = resolve26(compilerPath, "evaluate.py");
         const baseArgs = [evaluatePy];
         if (configPath)
           baseArgs.push("--config", configPath);
@@ -69970,8 +69994,8 @@ function makeAllOperations(deps) {
         limit: { type: "number", required: false, description: "Maximum number of history entries (default: 20)", default: 20 }
       },
       handler: async (_ctx, params) => {
-        const { resolve: resolve25 } = await import("node:path");
-        const evaluatePy = resolve25(compilerPath, "evaluate.py");
+        const { resolve: resolve26 } = await import("node:path");
+        const evaluatePy = resolve26(compilerPath, "evaluate.py");
         const baseArgs = [evaluatePy];
         if (configPath)
           baseArgs.push("--config", configPath);
@@ -70130,7 +70154,7 @@ function createApplicationRuntime(options) {
 async function createCliRuntime(optionsOrVaultPath, environment = process.env) {
   const options = typeof optionsOrVaultPath === "string" ? { vaultPath: optionsOrVaultPath, environment } : optionsOrVaultPath;
   const runtimeEnvironment = options.environment ?? process.env;
-  const vaultPath2 = resolve23(options.vaultPath);
+  const vaultPath2 = resolve24(options.vaultPath);
   const store = new FileVaultStore(vaultPath2);
   const filesystem = new FilesystemAdapter(vaultPath2);
   const registry3 = new AdapterRegistry();
@@ -70169,7 +70193,7 @@ async function createCliRuntime(optionsOrVaultPath, environment = process.env) {
   try {
     await filesystem.init();
     registry3.register(filesystem);
-    const compilerPath = options.compilerPath ? resolve23(options.compilerPath) : resolveCompilerPath(dirname31(dirname31(fileURLToPath(import.meta.url))));
+    const compilerPath = options.compilerPath ? resolve24(options.compilerPath) : resolveCompilerPath(dirname31(dirname31(fileURLToPath(import.meta.url))));
     const python = options.python ?? runtimeEnvironment.VAULT_MIND_PYTHON ?? runtimeEnvironment.PYTHON ?? "python";
     const settingsService = createSettingsService({
       vaultPath: vaultPath2,
@@ -70251,8 +70275,8 @@ async function createCliRuntime(optionsOrVaultPath, environment = process.env) {
 function resolveCompilerPath(runtimeDirectory, environment = process.env) {
   const configured = environment.LLMWIKI_COMPILER_PATH ?? environment.VAULT_MIND_COMPILER_PATH;
   if (configured?.trim())
-    return resolve23(configured);
-  const candidates = [resolve23(runtimeDirectory, "../compiler"), resolve23(runtimeDirectory, "../../compiler")];
+    return resolve24(configured);
+  const candidates = [resolve24(runtimeDirectory, "../compiler"), resolve24(runtimeDirectory, "../../compiler")];
   return candidates.find((candidate) => existsSync43(join48(candidate, "kb_meta.py"))) ?? candidates[1];
 }
 
@@ -70300,7 +70324,7 @@ function parseArgs(argv) {
       const value = argv[++index];
       if (!value?.trim())
         throw new Error("--vault requires a path");
-      vaultPath2 = resolve24(value);
+      vaultPath2 = resolve25(value);
       continue;
     }
     if (argument === "--flow-id") {
@@ -70318,7 +70342,7 @@ function parseArgs(argv) {
       const value = argv[++index];
       if (!value?.trim())
         throw new Error("--input-file requires a path");
-      inputFile = resolve24(value);
+      inputFile = resolve25(value);
       continue;
     }
     throw new Error(`unknown option: ${argument}`);

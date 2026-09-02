@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -419,6 +419,25 @@ describe('work-OS project management operations', () => {
       assert.match(note, /^entity: project\/my-proj\/issue\/hello-world$/m);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('fallback issue.create rejects a symlinked issues directory outside the vault', async () => {
+    const { root, call } = makeHarness();
+    const outside = join(tmpdir(), `llmwiki-project-outside-${randomUUID()}`);
+    try {
+      await call('project.init', { project: 'alpha' });
+      rmSync(vp(root, '01-Projects/alpha/issues'), { recursive: true, force: true });
+      mkdirSync(outside, { recursive: true });
+      symlinkSync(outside, vp(root, '01-Projects/alpha/issues'), 'junction');
+      await assert.rejects(
+        () => call('project.issue.create', { project: 'alpha', title: 'Escaped issue' }),
+        /escapes the vault/u,
+      );
+      assert.equal(existsSync(join(outside, 'escaped-issue.md')), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 

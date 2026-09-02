@@ -94,6 +94,30 @@ test('receipt store recovers an expired owned lock after a process crash', () =>
   }
 });
 
+test('receipt release preserves a successor lock installed during the critical section', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-release-race-'));
+  try {
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    const flow = receipt({ flowId: 'research-to-work/alpha/release-race' });
+    store.write(flow);
+    const flowPath = join(vault, '01-Projects/alpha/runs/research-to-work/release-race.json');
+    const lockPath = `${flowPath}.flow.lock`;
+    const successor = JSON.stringify({
+      owner: 'successor:C',
+      pid: 2,
+      acquiredAt: new Date().toISOString(),
+      expiresAt: Date.now() + 60_000,
+    });
+    store.update(flow.flowId, flow.stage, (current) => {
+      writeFileSync(join(lockPath, 'owner.json'), successor, 'utf8');
+      return { ...current, stage: 'awaiting_work' };
+    });
+    assert.equal(readFileSync(join(lockPath, 'owner.json'), 'utf8'), successor);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
 test('receipt transition rejects a stale expected stage before writing', () => {
   const vault = mkdtempSync(join(tmpdir(), 'research-to-work-stage-'));
   try {

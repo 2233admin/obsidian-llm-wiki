@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  linkSync,
   renameSync,
   rmSync,
   statSync,
@@ -13,17 +14,23 @@ import {
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { badRequest, conflict, notFound } from '../core/types.js';
+function restoreDisplacedFileLock(displaced: string, lockPath: string): void {
+  if (existsSync(lockPath)) return;
+  try {
+    linkSync(displaced, lockPath);
+    rmSync(displaced, { force: true });
+  } catch {
+    // A successor owns the canonical lock or the displaced lock remains recoverable.
+  }
+}
+
 function displaceLockIfUnchanged(lockPath: string, expected: string): boolean {
   const displaced = `${lockPath}.stale-${randomUUID()}`;
   try {
     renameSync(lockPath, displaced);
     const actual = readFileSync(displaced, 'utf-8');
     if (actual !== expected) {
-      try {
-        renameSync(displaced, lockPath);
-      } catch {
-        // A successor already owns the canonical lock path.
-      }
+      restoreDisplacedFileLock(displaced, lockPath);
       return false;
     }
     rmSync(displaced, { force: true });
@@ -39,13 +46,7 @@ function releaseOwnedLock(lockPath: string, ownerPayload: string): void {
     renameSync(lockPath, displaced);
     const actual = readFileSync(displaced, 'utf-8');
     if (actual === ownerPayload) rmSync(displaced, { force: true });
-    else {
-      try {
-        renameSync(displaced, lockPath);
-      } catch {
-        // A successor already owns the canonical lock path.
-      }
-    }
+    else restoreDisplacedFileLock(displaced, lockPath);
   } catch {
     // A recovered or already-released lock is not ours to remove.
   }
