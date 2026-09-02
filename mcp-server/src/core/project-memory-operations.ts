@@ -527,6 +527,14 @@ function redactPromotionText(value: string): string {
     /(^|[^\p{L}\p{N}_])\\\\[^\\/\s"'`),\]}]+[\\/][^\s"'`),\]}]+/gu,
     '$1[redacted-path]',
   );
+  sanitized = sanitized.replace(
+    /(^|[^\p{L}\p{N}_])\/\/[^\s"'`),\]}]+/gu,
+    (match: string, prefix: string, offset: number, source: string) => (
+      /https?:$/iu.test(source.slice(0, offset + prefix.length))
+        ? match
+        : `${prefix}[redacted-path]`
+    ),
+  );
   return sanitized.replace(
     /(^|[^\p{L}\p{N}_/])\/(?!\/)[^\s"'`),\]}]+/gu,
     '$1[redacted-path]',

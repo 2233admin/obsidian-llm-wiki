@@ -104,8 +104,12 @@ test('a destination/draft write failure rolls back both mutations and retains on
   }
 });
 
-test('promotion receipts redact drive and Unix absolute paths in titles', async () => {
-  for (const title of ['Result C:\\Users\\secret', 'Result /workspace/private']) {
+test('promotion receipts redact non-URI absolute paths in titles', async () => {
+  for (const [title, expectedTitle, leaked] of [
+    ['Result C:\\Users\\secret', 'Result [redacted-path]', 'Users\\\\secret'],
+    ['Result /workspace/private', 'Result [redacted-path]', '/workspace/private'],
+    ['Result //server/share/secret', 'Result [redacted-path]', '//server/share/secret'],
+  ] as const) {
     const vault = fixture();
     try {
       const { recordId, contentHash } = await saveDraft(vault);
@@ -117,11 +121,27 @@ test('promotion receipts redact drive and Unix absolute paths in titles', async 
       }) as { receipt: { title: string } };
       const serializedDraft = readFileSync(join(vault, '10-Projects', 'alpha', 'agents', 'agent', 'research', 'records', 'draft-1.json'), 'utf8');
       const note = readFileSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md'), 'utf8');
-      assert.equal(result.receipt.title, 'Result [redacted-path]');
-      assert.equal(serializedDraft.includes('Users\\\\secret'), false);
-      assert.equal(serializedDraft.includes('/workspace/private'), false);
-      assert.equal(note.includes('Users\\\\secret'), false);
-      assert.equal(note.includes('/workspace/private'), false);
+      assert.equal(result.receipt.title, expectedTitle);
+      assert.equal(serializedDraft.includes(leaked), false);
+      assert.equal(note.includes(leaked), false);
+    } finally {
+      rmSync(vault, { recursive: true, force: true });
+    }
+  }
+});
+
+test('promotion receipts preserve HTTP and HTTPS URI titles', async () => {
+  for (const title of ['Result https://example.com/article', 'Result HTTP://example.com/article']) {
+    const vault = fixture();
+    try {
+      const { recordId, contentHash } = await saveDraft(vault);
+      const result = await promotionOperation(vault).handler(context(vault), {
+        ...basePromotion,
+        recordId,
+        expectedContentHash: contentHash,
+        title,
+      }) as { receipt: { title: string } };
+      assert.equal(result.receipt.title, title);
     } finally {
       rmSync(vault, { recursive: true, force: true });
     }
