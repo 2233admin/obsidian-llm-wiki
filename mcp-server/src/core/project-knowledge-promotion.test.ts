@@ -124,6 +124,24 @@ test('promotion rechecks the draft hash after acquiring the shared draft lock', 
     rmSync(vault, { recursive: true, force: true });
   }
 });
+test('promotion locks the resolved cross-actor draft before its CAS reread', async () => {
+  const vault = fixture();
+  try {
+    const { recordId, contentHash } = await saveDraft(vault, 'draft-1', 'other-agent');
+    const raceStore = new CrossActorDraftMutationStore(vault);
+    const operation = makeProjectMemoryOps(vault, { store: raceStore }).find((item) => item.name === 'memory.project.knowledge.promote')!;
+    await assert.rejects(
+      () => operation.handler(context(vault, 'agent'), { ...basePromotion, recordId, expectedContentHash: contentHash }),
+      /draft content hash is stale/u,
+    );
+    assert.equal(existsSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md')), false);
+    const mutated = JSON.parse(readFileSync(join(vault, '10-Projects', 'alpha', 'agents', 'other-agent', 'research', 'records', 'draft-1.json'), 'utf8')) as { contentHash: string };
+    assert.equal(mutated.contentHash, 'sha256:cross-actor-concurrent');
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
 
 test('a destination/draft write failure rolls back both mutations and retains only bounded safe receipt data', async () => {
   const vault = fixture();
@@ -241,9 +259,9 @@ function fixture(): string {
   return vault;
 }
 
-async function saveDraft(vault: string, recordId = 'draft-1'): Promise<{ recordId: string; contentHash: string }> {
+async function saveDraft(vault: string, recordId = 'draft-1', actor = 'agent'): Promise<{ recordId: string; contentHash: string }> {
   const operation = makeProjectMemoryOps(vault).find((item) => item.name === 'memory.research.record.save')!;
-  const result = await operation.handler(context(vault), {
+  const result = await operation.handler(context(vault, actor), {
     project: 'project/alpha',
     recordId,
     question: 'What did the evidence establish?',
@@ -274,11 +292,11 @@ function promotionOperation(vault: string) {
   return makeProjectMemoryOps(vault).find((item) => item.name === 'memory.project.knowledge.promote')!;
 }
 
-function context(vaultPath: string): OperationContext {
+function context(vaultPath: string, actor = 'agent'): OperationContext {
   return {
     vault: { execute: async () => ({}) },
     adapters: null,
-    config: { vault_path: vaultPath, collaboration: { actor: 'agent', role: 'agent' } },
+    config: { vault_path: vaultPath, collaboration: { actor, role: 'agent' } },
     logger: { info() {}, warn() {}, error() {} },
     dryRun: false,
   };
@@ -302,6 +320,21 @@ class MutatingDraftReadStore extends FileVaultStore {
       this.mutated = true;
       const draft = JSON.parse(content) as Record<string, unknown>;
       draft.contentHash = 'sha256:concurrent';
+      writeFileSync(this.resolvePath(path), `${JSON.stringify(draft, null, 2)}\n`, 'utf8');
+    }
+    return content;
+  }
+}
+class CrossActorDraftMutationStore extends FileVaultStore {
+  private mutated = false;
+
+  override readText(path: string): string | null {
+    const content = super.readText(path);
+    const lockPath = `${this.resolvePath(path)}.lock`;
+    if (!this.mutated && content !== null && path.endsWith('/research/records/draft-1.json') && existsSync(lockPath)) {
+      this.mutated = true;
+      const draft = JSON.parse(content) as Record<string, unknown>;
+      draft.contentHash = 'sha256:cross-actor-concurrent';
       writeFileSync(this.resolvePath(path), `${JSON.stringify(draft, null, 2)}\n`, 'utf8');
     }
     return content;

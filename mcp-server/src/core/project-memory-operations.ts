@@ -311,23 +311,14 @@ function promoteProjectKnowledge(
   const project = resolveProjectContext(vaultPath, params.project as string, 'memory.project.knowledge.promote', { recordCompatibility: false });
   if (params.project !== project.projectId) throw badRequest('project must be the canonical project/<slug> ID');
   const slug = promotionSlug(params.slug);
-  return withPromotionLock(vaultPath, project.slug, slug, () => promoteProjectKnowledgeLocked(vaultPath, store, ctx, params));
+  const recordId = safeSegment(params.recordId, 'recordId');
+  const found = findResearchRecord(vaultPath, store, project.slug, project.projectId, recordId);
+  if (!found) throw notFound(`Research record not found: ${recordId}`);
+  return withPromotionLock(vaultPath, project.slug, slug, () => (
+    withResearchRecordLock(vaultPath, found.path, () => promoteProjectKnowledgeLockedBody(vaultPath, store, ctx, params))
+  ));
 }
 
-function promoteProjectKnowledgeLocked(
-  vaultPath: string,
-  store: VaultStore | undefined,
-  ctx: OperationContext,
-  params: Record<string, unknown>,
-): Record<string, unknown> {
-  const project = resolveProjectContext(vaultPath, params.project as string, 'memory.project.knowledge.promote', {
-    recordCompatibility: false,
-  });
-  const actor = safeSegment(ctx.config.collaboration?.actor ?? process.env.VAULT_MIND_ACTOR ?? 'agent', 'actor');
-  const recordId = safeSegment(params.recordId, 'recordId');
-  const recordPath = `10-Projects/${project.slug}/agents/${actor}/${RESEARCH_RECORDS_DIR}/${recordId}.json`;
-  return withResearchRecordLock(vaultPath, recordPath, () => promoteProjectKnowledgeLockedBody(vaultPath, store, ctx, params));
-}
 
 function promoteProjectKnowledgeLockedBody(
   vaultPath: string,
