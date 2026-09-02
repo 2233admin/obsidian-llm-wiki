@@ -17,6 +17,7 @@ import {
   type ResearchToWorkFlowReceipt,
   type ResearchToWorkStartInput,
 } from './research-to-work.js';
+import { validateWorkflowAgentLeaveRequestV2 } from '../workflow/output-governance.js';
 import type { OperationCatalog } from './runtime.js';
 
 function receipt(overrides: Partial<ResearchToWorkFlowReceipt> = {}): ResearchToWorkFlowReceipt {
@@ -237,7 +238,7 @@ test('coordinator start invokes the exact governed operation sequence and persis
     const catalog = fakeCatalog((operation, params) => {
       if (operation === 'project.context.resolve') return { projectId: 'project/alpha', project: { projectId: 'project/alpha' } };
       if (operation === 'source.register') return { id: 'source-1', projectId: 'project/alpha', path: '00-Inbox/Sources/source-1.md' };
-      if (operation === 'source.ingest.plan') return { planId: 'plan-1', sourceId: 'source-1', sourceVersion: 'rev-1', status: 'ready' };
+      if (operation === 'source.ingest.plan') return { planId: 'plan-1', sourceId: 'source-1', sourceVersion: 'sha256:source-version', status: 'ready' };
       if (operation === 'source.ingest.run') return { run: { runId: 'run-1', sourceId: 'source-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
       if (operation === 'source.ingest.verify') return { verified: true, run: { runId: 'run-1', sourceId: 'source-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
       if (operation === 'query.answer') return {
@@ -264,6 +265,7 @@ test('coordinator start invokes the exact governed operation sequence and persis
     assert.deepEqual(result.receipt.citations, ['00-Inbox/Evidence/source-1.md#L1']);
     assert.equal(result.receipt.evidencePath, '00-Inbox/Evidence/source-1.md');
     assert.equal(result.receipt.ingestRunId, 'run-1');
+    assert.equal(result.receipt.sourceRevision, 'sha256:source-version');
     assert.equal(result.receipt.projectId, 'project/alpha');
   } finally {
     rmSync(vault, { recursive: true, force: true });
@@ -284,7 +286,10 @@ test('coordinator preserves capture-before-issue and verifies output class befor
       if (operation === 'project.issue.create') return { entity: 'project/alpha/issue/implement', id: 'alpha/implement', path: '01-Projects/alpha/issues/implement.md' };
       if (operation === 'project.issue.get') return { issue: { entity: 'project/alpha/issue/implement', projectId: 'project/alpha' } };
       if (operation === 'workflow.agent.start') return { workRunId: 'work-run/run-1', workItemId: 'project/alpha/issue/implement', runPath: '01-Projects/alpha/runs/run-1', path: '10-Projects/alpha/agents/codex/lifetime.md' };
-      if (operation === 'workflow.agent.leave') return { ok: true, outputRoute: { state: 'accepted' }, workRunId: 'work-run/run-1' };
+      if (operation === 'workflow.agent.leave') {
+        validateWorkflowAgentLeaveRequestV2(params);
+        return { ok: true, outputRoute: { state: 'accepted' }, workRunId: 'work-run/run-1' };
+      }
       if (operation === 'memory.research.record.save') return { path: '10-Projects/alpha/agents/codex/research/records/flow.json', record: { contentHash: 'sha256:draft' } };
       throw new Error(`unexpected operation ${operation}: ${JSON.stringify(params)}`);
     });
@@ -301,12 +306,17 @@ test('coordinator preserves capture-before-issue and verifies output class befor
       'project.issue.create',
     ]);
     const work = await coordinator.startWork(decided.flowId, { agent: 'codex', role: 'worker', host: 'codex', objective: 'Implement local path' });
+    const verificationSummary = 'verification-summary-secret-canary';
+    const verificationEvidence = ['test:verification-evidence-secret-canary'];
     const verified = await coordinator.verify(work.flowId, {
       agent: 'codex',
-      summary: 'Focused acceptance passed.',
-      evidence: ['test:research-to-work'],
+      summary: verificationSummary,
+      evidence: verificationEvidence,
       knowledge: { title: 'Acceptance result', summary: 'Verified.' },
     });
+    const serializedReceipt = JSON.stringify(createResearchToWorkReceiptStore(vault, 'alpha').read(work.flowId));
+    assert.equal(serializedReceipt.includes(verificationSummary), false);
+    assert.equal(serializedReceipt.includes(verificationEvidence[0]), false);
     const leave = catalog.calls.find((call) => call.operation === 'workflow.agent.leave');
     assert.equal(leave?.params.submission && (leave.params.submission as Record<string, unknown>).result, 'output');
     assert.equal(
@@ -369,6 +379,132 @@ test('coordinator promote rejects stale drafts and non-person reviewers before o
     });
     assert.equal(promoted.stage, 'promoted');
     assert.deepEqual(catalog.calls.map((call) => call.operation), ['memory.project.knowledge.promote']);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('resume dispatches the first incomplete manual-work and promotion stages', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-resume-'));
+  try {
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    const workFlow = 'research-to-work/alpha/resume-work';
+    store.write(receipt({
+      flowId: workFlow,
+      stage: 'awaiting_work',
+      workItemId: 'project/alpha/issue/implement',
+      agentId: 'codex',
+      evidencePath: '00-Inbox/Evidence/source-1.md',
+      citations: ['00-Inbox/Evidence/source-1.md#L1'],
+    }));
+    const catalog = fakeCatalog((operation) => {
+      if (operation === 'project.issue.get') return { issue: { entity: 'project/alpha/issue/implement', projectId: 'project/alpha' } };
+      if (operation === 'workflow.agent.start') return { workRunId: 'work-run/resume', agent: 'codex', runPath: '01-Projects/alpha/runs/resume' };
+      if (operation === 'memory.project.knowledge.promote') return {
+        promoted: true,
+        path: '10-Projects/alpha/knowledge/acceptance-result.md',
+        receipt: { fingerprint: 'sha256:promotion' },
+      };
+      throw new Error(`unexpected operation ${operation}`);
+    });
+    const coordinator = createResearchToWorkCoordinator(catalog, store);
+    const resumedWork = await coordinator.resume(workFlow);
+    assert.equal(resumedWork.stage, 'awaiting_verification');
+    assert.deepEqual(catalog.calls.map((call) => call.operation), ['project.issue.get', 'workflow.agent.start']);
+
+    const promotionFlow = 'research-to-work/alpha/resume-promotion';
+    store.write(receipt({
+      flowId: promotionFlow,
+      stage: 'awaiting_promotion',
+      researchDraftPath: '10-Projects/alpha/agents/codex/research/records/draft.json',
+      draftContentHash: 'sha256:draft',
+      promotionReviewer: 'person:curry',
+      promotionTitle: 'Acceptance result',
+      promotionSlug: 'acceptance-result',
+      citations: ['00-Inbox/Evidence/source-1.md#L1'],
+    }));
+    const promotion = await coordinator.resume(promotionFlow);
+    assert.equal(promotion.stage, 'promoted');
+    assert.equal(catalog.calls.at(-1)?.operation, 'memory.project.knowledge.promote');
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('verify resume saves only a missing draft after a receipted leave', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-partial-'));
+  try {
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    const flowId = 'research-to-work/alpha/partial-draft';
+    store.write(receipt({
+      flowId,
+      stage: 'awaiting_verification',
+      workItemId: 'project/alpha/issue/implement',
+      workRunId: 'work-run/run-1',
+      agentId: 'codex',
+      evidencePath: '00-Inbox/Evidence/source-1.md',
+      citations: ['00-Inbox/Evidence/source-1.md#L1'],
+    }));
+    let saves = 0;
+    const catalog = fakeCatalog((operation) => {
+      if (operation === 'workflow.agent.leave') return { ok: true, outputRoute: { state: 'accepted' } };
+      if (operation === 'memory.research.record.save') {
+        saves += 1;
+        if (saves === 1) throw new Error('draft persistence interrupted');
+        return { path: '10-Projects/alpha/agents/codex/research/records/draft.json', record: { contentHash: 'sha256:draft' } };
+      }
+      throw new Error(`unexpected operation ${operation}`);
+    });
+    const coordinator = createResearchToWorkCoordinator(catalog, store);
+    await assert.rejects(() => coordinator.verify(flowId, {
+      agent: 'codex',
+      summary: 'secret verification summary',
+      evidence: ['test:secret verification evidence'],
+    }), /draft persistence interrupted/u);
+    assert.equal(store.read(flowId)?.leaveReceiptFingerprint?.startsWith('sha256:'), true);
+    const resumed = await coordinator.resume(flowId);
+    assert.equal(resumed.stage, 'awaiting_promotion');
+    assert.equal(catalog.calls.filter((call) => call.operation === 'workflow.agent.leave').length, 1);
+    assert.equal(saves, 2);
+    const serialized = JSON.stringify(store.read(flowId));
+    assert.equal(serialized.includes('secret verification summary'), false);
+    assert.equal(serialized.includes('secret verification evidence'), false);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('start derives Evidence provenance from replay receipts and returns an exact idempotent replay', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-replay-'));
+  try {
+    const calls: CatalogCall[] = [];
+    const catalog = fakeCatalog((operation) => {
+      if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
+      if (operation === 'source.register') return { id: 'source-1', path: '00-Inbox/Sources/source-1.md' };
+      if (operation === 'source.ingest.plan') return { planId: 'plan-1', sourceId: 'source-1', sourceVersion: 'sha256:source-version', status: 'ready' };
+      if (operation === 'source.ingest.run') return {
+        run: { runId: 'run-1', sourceId: 'source-1', state: 'succeeded' },
+        receipts: [{ operation: 'materialize', outputDigests: ['sha256:abcdef1234567890'] }],
+      };
+      if (operation === 'source.ingest.verify') return {
+        verified: true,
+        run: { runId: 'run-1', sourceId: 'source-1', state: 'succeeded' },
+        receipts: [{ operation: 'materialize', outputDigests: ['sha256:abcdef1234567890'] }],
+      };
+      if (operation === 'query.answer') return {
+        trace: { fingerprint: 'sha256:query' },
+        citations: [{ path: '00-Inbox/Evidence/source-1-abcdef123456.md#L1' }],
+      };
+      throw new Error(`unexpected operation ${operation}`);
+    });
+    const receiptStore = createResearchToWorkReceiptStore(vault, 'alpha');
+    const input = startInput({ sourceRevision: 'sha256:source-version' });
+    const first = await createResearchToWorkCoordinator(catalog, receiptStore).start(input);
+    calls.push(...catalog.calls);
+    assert.equal(first.receipt.evidencePath, '00-Inbox/Evidence/source-1-abcdef123456.md');
+    const second = await createResearchToWorkCoordinator(catalog, receiptStore).start(input);
+    assert.equal(second.idempotentReplay, true);
+    assert.deepEqual(catalog.calls, calls);
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }

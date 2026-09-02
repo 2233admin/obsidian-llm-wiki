@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { fingerprintRecoveryValue } from '../project-hub/contract-support.js';
 import type { OperationCatalog } from './runtime.js';
 
 export type ResearchToWorkStage =
@@ -41,9 +42,11 @@ export interface ResearchToWorkFlowReceipt {
   draftContentHash?: string;
   promotedKnowledgePath?: string;
   promotionFingerprint?: string;
+  promotionReviewer?: string;
+  promotionTitle?: string;
+  promotionSlug?: string;
   leaveReceiptFingerprint?: string;
-  verificationSummary?: string;
-  verificationEvidence?: string[];
+  verificationFingerprint?: string;
   lastOperation?: string;
   diagnostics?: string[];
   nextAction?: string;
@@ -287,20 +290,19 @@ function normalizeReceipt(
     updatedAt: boundedRequiredString(value.updatedAt, 'updatedAt'),
   };
 
-  for (const field of ['sourceRevision', 'ingestRunId', 'workItemId', 'workRunId', 'agentId'] as const) {
+  for (const field of ['sourceRevision', 'ingestRunId', 'workItemId', 'workRunId', 'agentId', 'promotionSlug'] as const) {
     const item = value[field];
-    if (item !== undefined) bounded[field] = boundedRequiredId(item, field);
+    if (item !== undefined) bounded[field] = field === 'sourceRevision'
+      ? boundedRequiredString(item, field)
+      : boundedRequiredId(item, field);
   }
-  for (const field of ['queryFingerprint', 'draftContentHash', 'promotionFingerprint', 'leaveReceiptFingerprint', 'lastOperation', 'nextAction', 'verificationSummary'] as const) {
+  for (const field of ['queryFingerprint', 'draftContentHash', 'promotionFingerprint', 'promotionReviewer', 'promotionTitle', 'leaveReceiptFingerprint', 'verificationFingerprint', 'lastOperation', 'nextAction'] as const) {
     const item = value[field];
     if (item !== undefined) bounded[field] = boundedText(item, field, MAX_FIELD_LENGTH);
   }
   for (const field of ['sourcePath', 'evidencePath', 'decisionPath', 'workRunPath', 'researchDraftPath', 'promotedKnowledgePath'] as const) {
     const item = value[field];
     if (item !== undefined) bounded[field] = safeRelativePath(item, field);
-  }
-  if (value.verificationEvidence !== undefined) {
-    bounded.verificationEvidence = boundedList(value.verificationEvidence, MAX_CITATIONS, 'verificationEvidence');
   }
   if (value.diagnostics !== undefined) {
     bounded.diagnostics = boundedList(value.diagnostics, MAX_DIAGNOSTICS, 'diagnostics');
@@ -474,7 +476,7 @@ export function createResearchToWorkCoordinator(
         ...(input.selection ?? {}),
       }));
       if (planned.status !== undefined && planned.status !== 'ready') throw new Error(`Ingest plan is not executable: ${String(planned.status)}`);
-      const planRevision = textId(planned.sourceVersion ?? planned.sourceRevision ?? canonical.sourceRevision, 'source revision');
+      const planRevision = canonicalSourceRevision(planned.sourceVersion ?? planned.sourceRevision ?? canonical.sourceRevision);
       const run = asRecord(await invoke('source.ingest.run', { id: sourceId, planId: textId(planned.planId, 'plan ID') }));
       const runRecord = asRecord(run.run ?? run);
       const runId = textId(runRecord.runId ?? run.runId, 'ingest run ID');
@@ -483,10 +485,11 @@ export function createResearchToWorkCoordinator(
       if (verified.verified !== true || (verifyRun.state !== undefined && verifyRun.state !== 'succeeded')) {
         throw new Error('Ingest Run did not pass verification');
       }
-      const evidencePath = relativePath(
-        verified.evidencePath ?? run.evidencePath ?? runRecord.evidencePath,
-        'evidence path',
-      );
+      const evidenceCandidate = verified.evidencePath
+        ?? run.evidencePath
+        ?? runRecord.evidencePath
+        ?? evidencePathFromReceipts(sourceId, verified.receipts ?? run.receipts);
+      const evidencePath = relativePath(evidenceCandidate, 'evidence path');
       const query = asRecord(await invoke('query.answer', {
         query: canonical.question,
         ...(input.selection ?? {}),
@@ -526,7 +529,7 @@ export function createResearchToWorkCoordinator(
     if (current.stage === 'awaiting_work') return replay(current);
     if (current.stage !== 'awaiting_decision') throw new Error(`Research-to-Work flow expected stage awaiting_decision, found ${current.stage}`);
     const suppliedRevision = input.sourceRevision;
-    if (suppliedRevision !== undefined && textId(suppliedRevision, 'source revision') !== current.sourceRevision) throw new Error('Source revision is stale');
+    if (suppliedRevision !== undefined && canonicalSourceRevision(suppliedRevision) !== current.sourceRevision) throw new Error('Source revision is stale');
     if (input.queryFingerprint !== undefined && input.queryFingerprint !== current.queryFingerprint) throw new Error('Query fingerprint is stale');
     if (!current.evidencePath || !current.ingestRunId) throw new Error('Research-to-Work evidence provenance is incomplete');
     const nextAction = requiredInputText(input.nextAction ?? firstListItem(input.actions), 'next action');
@@ -613,7 +616,7 @@ export function createResearchToWorkCoordinator(
         host: input.host,
         objective: input.objective,
         issue: awaiting.workItemId,
-        transition_token: `research-to-work:${flowId}:start`,
+        transition_token: transitionToken(flowId, 'start'),
         provenance: provenanceRefs(awaiting),
         stage: input.stage ?? 'think',
         evidence: awaiting.citations,
@@ -642,13 +645,17 @@ export function createResearchToWorkCoordinator(
     if (current.stage === 'awaiting_promotion') return replay(current);
     const awaiting = requireReceipt(flowId, 'awaiting_verification');
     if (!awaiting.workItemId || !awaiting.workRunId || !awaiting.agentId) throw new Error('Research-to-Work Work Run provenance is incomplete');
-    const evidence = explicitEvidence(input.evidence);
-    const summary = requiredInputText(input.summary, 'verification summary');
+    const resumeMode = input.resume === true;
+    const evidence = resumeMode ? [...awaiting.citations] : explicitEvidence(input.evidence);
+    const summary = resumeMode ? 'Verification was previously submitted; see cited evidence.' : requiredInputText(input.summary, 'verification summary');
+    const verificationFingerprint = fingerprintRecoveryValue({ summary, evidence });
+    if (!resumeMode && awaiting.verificationFingerprint && awaiting.verificationFingerprint !== verificationFingerprint) {
+      throw new Error('Verification fingerprint is stale');
+    }
     try {
       const stored = receiptStore.update(flowId, 'awaiting_verification', (item) => ({
         ...item,
-        verificationSummary: summary,
-        verificationEvidence: evidence,
+        ...(item.verificationFingerprint ? {} : { verificationFingerprint }),
         lastOperation: item.lastOperation,
         updatedAt: new Date().toISOString(),
       }));
@@ -668,7 +675,7 @@ export function createResearchToWorkCoordinator(
           provenance: provenanceRefs(stored),
           producedAt: new Date().toISOString(),
         };
-        const output = { ...material, fingerprint: sha256(JSON.stringify(material)) };
+        const output = { ...material, fingerprint: fingerprintRecoveryValue(material) };
         leaveResult = asRecord(await invoke('workflow.agent.leave', {
           project: stored.projectId,
           mode: 'complete',
@@ -676,7 +683,7 @@ export function createResearchToWorkCoordinator(
           summary,
           work_run_id: stored.workRunId,
           target_state: 'completed',
-          transition_token: `research-to-work:${flowId}:verify`,
+          transition_token: transitionToken(flowId, 'verify'),
           submission: { schemaVersion: 'work-run-output-submission/v1', result: 'output', output, quarantine: null },
         }));
         const route = asRecord(leaveResult.outputRoute);
@@ -690,6 +697,16 @@ export function createResearchToWorkCoordinator(
           }));
           throw new Error('Work Run leave outcome-unknown; inspect before retrying');
         }
+        const leaveReceipt = leaveResult.receipt === undefined ? {} : asRecord(leaveResult.receipt);
+        const leaveReceiptFingerprint = typeof leaveReceipt.fingerprint === 'string'
+          ? boundedText(leaveReceipt.fingerprint, 'leave receipt fingerprint', 256)
+          : output.fingerprint;
+        receiptStore.update(flowId, 'awaiting_verification', (item) => ({
+          ...item,
+          leaveReceiptFingerprint,
+          lastOperation: 'workflow.agent.leave',
+          updatedAt: new Date().toISOString(),
+        }));
       }
       const latest = receiptStore.read(flowId)!;
       const knowledge = input.knowledge ? asRecord(input.knowledge) : {};
@@ -728,15 +745,27 @@ export function createResearchToWorkCoordinator(
     const awaiting = requireReceipt(flowId, 'awaiting_promotion');
     if (!awaiting.draftContentHash || input.expectedContentHash !== awaiting.draftContentHash) throw new Error('Research draft content hash is stale');
     if (!/^person:[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(input.reviewer)) throw new Error('Promotion reviewer must be person:<name>');
+    const title = requiredInputText(input.title, 'promotion title');
+    const slug = requiredInputText(input.slug, 'promotion slug');
+    if (awaiting.promotionReviewer && awaiting.promotionReviewer !== input.reviewer) throw new Error('Promotion reviewer replay input changed');
+    if (awaiting.promotionTitle && awaiting.promotionTitle !== title) throw new Error('Promotion title replay input changed');
+    if (awaiting.promotionSlug && awaiting.promotionSlug !== slug) throw new Error('Promotion slug replay input changed');
     try {
+      const prepared = receiptStore.update(flowId, 'awaiting_promotion', (item) => ({
+        ...item,
+        promotionReviewer: input.reviewer,
+        promotionTitle: title,
+        promotionSlug: slug,
+        updatedAt: new Date().toISOString(),
+      }));
       const promoted = asRecord(await invoke('memory.project.knowledge.promote', {
-        project: awaiting.projectId,
-        recordId: awaiting.researchDraftPath?.split('/').at(-1)?.replace(/\.json$/u, '') ?? '',
-        expectedContentHash: awaiting.draftContentHash,
-        reviewer: input.reviewer,
-        title: requiredInputText(input.title, 'promotion title'),
-        slug: requiredInputText(input.slug, 'promotion slug'),
-        citations: awaiting.citations,
+        project: prepared.projectId,
+        recordId: prepared.researchDraftPath?.split('/').at(-1)?.replace(/\.json$/u, '') ?? '',
+        expectedContentHash: prepared.draftContentHash,
+        reviewer: prepared.promotionReviewer,
+        title,
+        slug,
+        citations: prepared.citations,
         apply: true,
       }));
       const promotion = asRecord(promoted.receipt);
@@ -773,15 +802,33 @@ export function createResearchToWorkCoordinator(
   const resume = async (flowId: string): Promise<ResearchToWorkResult> => {
     const current = receiptStore.read(flowId);
     if (!current) throw new Error(`Research-to-Work receipt not found: ${flowId}`);
-    if (current.stage === 'promoted') return replay(current);
+    if (current.stage === 'promoted') return inspect(flowId);
     if (current.stage === 'awaiting_decision' && current.decisionPath && current.nextAction) {
       return decide(flowId, { title: current.nextAction, nextAction: current.nextAction });
     }
-    if (current.stage === 'awaiting_verification' && current.verificationSummary && current.verificationEvidence) {
-      return verify(flowId, {
-        agent: current.agentId,
-        summary: current.verificationSummary,
-        evidence: current.verificationEvidence,
+    if (current.stage === 'awaiting_work' && current.workItemId && current.agentId) {
+      return startWork(flowId, { agent: current.agentId, objective: current.nextAction });
+    }
+    if (
+      current.stage === 'awaiting_verification'
+      && current.leaveReceiptFingerprint
+      && current.leaveReceiptFingerprint !== 'outcome-unknown'
+      && current.verificationFingerprint
+    ) {
+      return verify(flowId, { agent: current.agentId, summary: '', evidence: [], resume: true });
+    }
+    if (
+      current.stage === 'awaiting_promotion'
+      && current.promotionReviewer
+      && current.promotionTitle
+      && current.promotionSlug
+      && current.draftContentHash
+    ) {
+      return promote(flowId, {
+        reviewer: current.promotionReviewer,
+        title: current.promotionTitle,
+        slug: current.promotionSlug,
+        expectedContentHash: current.draftContentHash,
       });
     }
     return inspect(flowId);
@@ -803,6 +850,10 @@ function canonicalProjectId(value: Record<string, unknown>, fallback: string): s
       : undefined
   );
   return normalizeProjectId(typeof candidate === 'string' ? candidate : fallback);
+}
+function transitionToken(flowId: string, stage: string): string {
+  const digest = sha256(flowId).slice('sha256:'.length, 'sha256:'.length + 32);
+  return `research-to-work:${stage}:${digest}`;
 }
 
 function textId(value: unknown, label: string): string {
@@ -836,6 +887,20 @@ function citationPaths(value: unknown): string[] {
     if (item && typeof item === 'object' && !Array.isArray(item) && typeof (item as Record<string, unknown>).path === 'string') return ((item as Record<string, unknown>).path as string).trim();
     return '';
   }).filter(Boolean).slice(0, MAX_CITATIONS);
+}
+function evidencePathFromReceipts(sourceId: string, value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const receipt = item as Record<string, unknown>;
+    const digests = Array.isArray(receipt.outputDigests) ? receipt.outputDigests : [];
+    const digest = digests.find((candidate): candidate is string => typeof candidate === 'string' && candidate.startsWith('sha256:'));
+    if (typeof digest === 'string') {
+      const safeSource = sourceId.replace(/[^A-Za-z0-9._-]/gu, '-');
+      return `00-Inbox/Evidence/${safeSource}-${digest.slice('sha256:'.length, 'sha256:'.length + 12)}.md`;
+    }
+  }
+  return undefined;
 }
 
 function hasEvidenceCitation(citations: string[], evidencePath: string): boolean {
