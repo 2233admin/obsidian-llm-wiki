@@ -156,6 +156,23 @@ test('promotion receipts preserve HTTP and HTTPS URI titles', async () => {
   }
 });
 
+test('promotion rejects NUL and control characters in titles before URI redaction', async () => {
+  const vault = fixture();
+  try {
+    const { recordId, contentHash } = await saveDraft(vault);
+    const operation = promotionOperation(vault);
+    for (const title of ['Result \0PROMOTION_URI_99\0', 'Result \u0001']) {
+      await assert.rejects(
+        () => operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash, title }),
+        /control characters/u,
+      );
+    }
+    assert.equal(existsSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md')), false);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
 test('fallback promotion writes reject a symlinked project destination outside the vault', async () => {
   const vault = fixture();
   const outside = mkdtempSync(join(tmpdir(), 'llmwiki-project-knowledge-outside-'));

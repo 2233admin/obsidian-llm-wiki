@@ -509,7 +509,9 @@ function promotionReviewer(value: unknown): string {
 
 function promotionTitle(value: unknown): string {
   if (typeof value !== 'string') throw badRequest('title must be a string');
-  const title = redactPromotionText(value.trim());
+  const rawTitle = value.trim();
+  if (/\p{Cc}/u.test(rawTitle)) throw badRequest('title must not contain control characters');
+  const title = redactPromotionText(rawTitle);
   if (!title || title.length > MAX_PROMOTION_TITLE) throw badRequest('title must be non-empty and bounded');
   return title;
 }
