@@ -8297,8 +8297,19 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
     writeStageInput(flowId, stage, value) {
       if (!isRecord(value))
         throw new Error("Research-to-Work staged input must be an object");
-      assertSafeSelection(value);
-      const payload = { flowId, value };
+      const rawPayload = { flowId, value };
+      const rawSerialized = JSON.stringify(rawPayload);
+      const rawPrettySerialized = JSON.stringify(rawPayload, null, 2);
+      if (Buffer.byteLength(`${rawSerialized}
+`, "utf8") > MAX_STAGE_INPUT_BYTES || Buffer.byteLength(`${rawPrettySerialized}
+`, "utf8") > MAX_STAGE_INPUT_BYTES) {
+        throw new Error("Research-to-Work staged input exceeds its size limit");
+      }
+      const safeValue2 = boundedRecoveryValue(value, 0);
+      if (!isRecord(safeValue2))
+        throw new Error("Research-to-Work staged input must be an object");
+      assertSafeSelection(safeValue2);
+      const payload = { flowId, value: safeValue2 };
       const serialized = JSON.stringify(payload, null, 2);
       if (Buffer.byteLength(`${serialized}
 `, "utf8") > MAX_STAGE_INPUT_BYTES) {
@@ -8322,7 +8333,7 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
         assertReceiptPathSafe(vaultPath2, `${sourcePath}.alias.json`);
         if (existsSync(`${sourcePath}.alias.json`))
           throw new Error("Research-to-Work alias reconciliation is in progress");
-        withReceiptLock(vaultPath2, path4, () => atomicJson(path4, { flowId, value }));
+        withReceiptLock(vaultPath2, path4, () => atomicJson(path4, payload));
       });
       return relative(vaultPath2, path4).replaceAll("\\", "/");
     },
@@ -9352,6 +9363,9 @@ Provenance: ${refs3.join(", ")}`,
             updatedAt: (/* @__PURE__ */ new Date()).toISOString()
           }));
           throw new Error("Work Run leave outcome-unknown; inspect before retrying");
+        }
+        if (route.state !== "accepted") {
+          throw new Error("Work Run leave did not produce an accepted completion");
         }
         const leaveReceipt = leaveResult.receipt === void 0 ? {} : asRecord(leaveResult.receipt);
         const leaveReceiptFingerprint = typeof route.fingerprint === "string" ? boundedText(route.fingerprint, "leave receipt fingerprint", 256) : typeof leaveReceipt.fingerprint === "string" ? boundedText(leaveReceipt.fingerprint, "leave receipt fingerprint", 256) : output.fingerprint;
@@ -22129,7 +22143,17 @@ function promoteProjectKnowledge(vaultPath2, store, ctx, params) {
     throw notFound(`Research record not found: ${recordId}`);
   return withPromotionLock(vaultPath2, project.slug, slug2, () => withResearchRecordLock(vaultPath2, found.path, () => promoteProjectKnowledgeLockedBody(vaultPath2, store, ctx, params)));
 }
-function promoteProjectKnowledgeLockedBody(vaultPath2, store, _ctx, params) {
+function promoteProjectKnowledgeLockedBody(vaultPath2, store, ctx, params) {
+  const reviewer = promotionReviewer(params.reviewer);
+  const role = ctx.config.collaboration?.role;
+  if (!role || !(/* @__PURE__ */ new Set(["human", "approver", "admin"])).has(role)) {
+    throw makeErr(-32403, "Project knowledge promotion requires an authenticated human, approver, or admin");
+  }
+  const actor2 = ctx.config.collaboration?.actor?.trim();
+  const reviewerIdentity = typeof params.reviewer === "string" ? params.reviewer.trim() : "";
+  if (!actor2 || reviewerIdentity !== `person:${actor2}`) {
+    throw makeErr(-32403, "Promotion reviewer must match the authenticated actor");
+  }
   if (params.apply !== true)
     throw badRequest("apply=true is required for project knowledge promotion");
   const project = resolveProjectContext(vaultPath2, params.project, "memory.project.knowledge.promote", {
@@ -22139,7 +22163,6 @@ function promoteProjectKnowledgeLockedBody(vaultPath2, store, _ctx, params) {
     throw badRequest("project must be the canonical project/<slug> ID");
   const recordId = safeSegment2(params.recordId, "recordId");
   const expectedContentHash = promotionHash(params.expectedContentHash);
-  const reviewer = promotionReviewer(params.reviewer);
   const title = promotionTitle(params.title);
   const slug2 = promotionSlug(params.slug);
   const citations = promotionCitations(params.citations);
@@ -42025,34 +42048,75 @@ function makeProjectHubOps(registry3, settingsService, options = {}) {
 }
 
 // dist/conversation/conversation.js
-import { existsSync as existsSync32, mkdirSync as mkdirSync21, readdirSync as readdirSync19, readFileSync as readFileSync29, rmSync as rmSync16, statSync as statSync17, writeFileSync as writeFileSync18 } from "node:fs";
+import { existsSync as existsSync32, linkSync as linkSync4, mkdirSync as mkdirSync21, readdirSync as readdirSync19, readFileSync as readFileSync29, renameSync as renameSync11, rmSync as rmSync16, statSync as statSync17, writeFileSync as writeFileSync18 } from "node:fs";
 import { basename as basename10, dirname as dirname24, join as join34, resolve as resolve16, sep as sep4 } from "node:path";
+import { randomUUID as randomUUID20 } from "node:crypto";
 var DEFAULT_ACTOR2 = "agent";
 var LOCK_TTL_MS4 = 6e4;
+function restoreDisplacedLock(displaced, lockPath) {
+  try {
+    linkSync4(displaced, lockPath);
+    rmSync16(displaced, { force: true });
+  } catch {
+  }
+}
+function displaceLockIfUnchanged2(lockPath, expected) {
+  const displaced = `${lockPath}.stale-${randomUUID20()}`;
+  try {
+    renameSync11(lockPath, displaced);
+    const actual = readFileSync29(displaced, "utf8");
+    if (actual !== expected) {
+      restoreDisplacedLock(displaced, lockPath);
+      return false;
+    }
+    rmSync16(displaced, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+function releaseOwnedLock3(lockPath, ownerPayload) {
+  const displaced = `${lockPath}.release-${randomUUID20()}`;
+  try {
+    renameSync11(lockPath, displaced);
+    const actual = readFileSync29(displaced, "utf8");
+    if (actual === ownerPayload)
+      rmSync16(displaced, { force: true });
+    else
+      restoreDisplacedLock(displaced, lockPath);
+  } catch {
+  }
+}
 function withFileLock5(fullPath2, fn) {
   const lockPath = `${fullPath2}.lock`;
-  const acquire = () => writeFileSync18(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }), {
-    encoding: "utf-8",
-    flag: "wx"
-  });
+  const ownerPayload = JSON.stringify({ owner: `${process.pid}:${randomUUID20()}`, pid: process.pid, timestamp: Date.now() });
+  let ownerWritten = false;
+  const acquire = () => {
+    writeFileSync18(lockPath, ownerPayload, { encoding: "utf8", flag: "wx" });
+    ownerWritten = true;
+  };
   try {
     acquire();
   } catch (e) {
     if (e.code !== "EEXIST")
       throw e;
-    const ageMs = existsSync32(lockPath) ? Date.now() - statSync17(lockPath).mtimeMs : LOCK_TTL_MS4 + 1;
-    if (ageMs < LOCK_TTL_MS4)
+    let observed = "";
+    let ageMs = LOCK_TTL_MS4 + 1;
+    try {
+      observed = readFileSync29(lockPath, "utf8");
+      ageMs = Date.now() - statSync17(lockPath).mtimeMs;
+    } catch {
+    }
+    if (ageMs < LOCK_TTL_MS4 || !displaceLockIfUnchanged2(lockPath, observed)) {
       throw makeErr(-32010, `Lock conflict on ${basename10(fullPath2)}`);
-    rmSync16(lockPath, { force: true });
+    }
     acquire();
   }
   try {
     return fn();
   } finally {
-    try {
-      rmSync16(lockPath, { force: true });
-    } catch {
-    }
+    if (ownerWritten)
+      releaseOwnedLock3(lockPath, ownerPayload);
   }
 }
 function safeSegment5(value, label) {
@@ -61941,8 +62005,8 @@ import { existsSync as existsSync37, readFileSync as readFileSync33, readdirSync
 import { basename as basename12, join as join41 } from "node:path";
 
 // dist/fleet/device-capability.js
-import { createHash as createHash34, randomUUID as randomUUID20 } from "node:crypto";
-import { existsSync as existsSync36, mkdirSync as mkdirSync22, readFileSync as readFileSync32, readdirSync as readdirSync22, renameSync as renameSync11, rmSync as rmSync17, writeFileSync as writeFileSync19 } from "node:fs";
+import { createHash as createHash34, randomUUID as randomUUID21 } from "node:crypto";
+import { existsSync as existsSync36, mkdirSync as mkdirSync22, readFileSync as readFileSync32, readdirSync as readdirSync22, renameSync as renameSync12, rmSync as rmSync17, writeFileSync as writeFileSync19 } from "node:fs";
 import { dirname as dirname25, join as join40 } from "node:path";
 var DEVICE_CAPABILITY_SCHEMA_VERSION = 1;
 var DEVICE_HEALTH_STATUSES = ["available", "degraded", "unavailable"];
@@ -62142,11 +62206,11 @@ var DeviceCapabilityRegistry = class {
     };
     const target = fullPath(this.root, path4);
     mkdirSync22(dirname25(target), { recursive: true });
-    const temporary = `${target}.tmp-${randomUUID20()}`;
+    const temporary = `${target}.tmp-${randomUUID21()}`;
     writeFileSync19(temporary, `${JSON.stringify(stored, null, 2)}
 `, "utf-8");
     try {
-      renameSync11(temporary, target);
+      renameSync12(temporary, target);
     } catch (error2) {
       rmSync17(temporary, { force: true });
       throw error2;
@@ -63936,8 +64000,8 @@ function makeAgentDomainOps(vaultPath2, workflowOptions = {}) {
 }
 
 // dist/visual-workspace/operations.js
-import { createHash as createHash36, randomUUID as randomUUID21 } from "node:crypto";
-import { existsSync as existsSync38, mkdirSync as mkdirSync23, readFileSync as readFileSync34, readdirSync as readdirSync24, realpathSync as realpathSync6, renameSync as renameSync12, rmSync as rmSync18, writeFileSync as writeFileSync20 } from "node:fs";
+import { createHash as createHash36, randomUUID as randomUUID22 } from "node:crypto";
+import { existsSync as existsSync38, mkdirSync as mkdirSync23, readFileSync as readFileSync34, readdirSync as readdirSync24, realpathSync as realpathSync6, renameSync as renameSync13, rmSync as rmSync18, writeFileSync as writeFileSync20 } from "node:fs";
 import { basename as basename13, dirname as dirname26, isAbsolute as isAbsolute10, join as join42, relative as relative16, resolve as resolve17 } from "node:path";
 
 // dist/visual-workspace/template-import-reader.js
@@ -64390,10 +64454,10 @@ function withFileLock6(fullPath2, fn) {
   }
 }
 function atomicReplace(fullPath2, content) {
-  const temporaryPath = join42(dirname26(fullPath2), `.${basename13(fullPath2)}.${process.pid}.${randomUUID21()}.tmp`);
+  const temporaryPath = join42(dirname26(fullPath2), `.${basename13(fullPath2)}.${process.pid}.${randomUUID22()}.tmp`);
   try {
     writeFileSync20(temporaryPath, content, { encoding: "utf8", flag: "wx" });
-    renameSync12(temporaryPath, fullPath2);
+    renameSync13(temporaryPath, fullPath2);
   } finally {
     rmSync18(temporaryPath, { force: true });
   }
@@ -65477,8 +65541,8 @@ function makeProblemIntakeOps(vaultPath2, dependencies, options = {}) {
 }
 
 // dist/problem-intake/durable-store.js
-import { randomUUID as randomUUID22 } from "node:crypto";
-import { existsSync as existsSync39, mkdirSync as mkdirSync24, readFileSync as readFileSync35, readdirSync as readdirSync25, renameSync as renameSync13, rmSync as rmSync19, writeFileSync as writeFileSync21 } from "node:fs";
+import { randomUUID as randomUUID23 } from "node:crypto";
+import { existsSync as existsSync39, mkdirSync as mkdirSync24, readFileSync as readFileSync35, readdirSync as readdirSync25, renameSync as renameSync14, rmSync as rmSync19, writeFileSync as writeFileSync21 } from "node:fs";
 import { basename as basename14, dirname as dirname27, isAbsolute as isAbsolute12, join as join43, relative as relative18, resolve as resolve19 } from "node:path";
 var PROJECT_RE2 = /^project\/([a-z0-9][a-z0-9-]*)$/;
 var SHA_RE = /^sha256:[0-9a-f]{64}$/;
@@ -65496,10 +65560,10 @@ function assertInside(root, path4) {
 }
 function atomicReplace2(path4, content) {
   mkdirSync24(dirname27(path4), { recursive: true });
-  const temporary = join43(dirname27(path4), `.${basename14(path4)}.${process.pid}.${randomUUID22()}.tmp`);
+  const temporary = join43(dirname27(path4), `.${basename14(path4)}.${process.pid}.${randomUUID23()}.tmp`);
   try {
     writeFileSync21(temporary, content, { encoding: "utf8", flag: "wx" });
-    renameSync13(temporary, path4);
+    renameSync14(temporary, path4);
   } finally {
     rmSync19(temporary, { force: true });
   }
@@ -65863,14 +65927,14 @@ import { lstat, readFile as readFile7, realpath } from "node:fs/promises";
 import { isAbsolute as isAbsolute15, relative as relative20, resolve as resolve21 } from "node:path";
 
 // dist/contributions/local-production.js
-import { randomUUID as randomUUID24 } from "node:crypto";
+import { randomUUID as randomUUID25 } from "node:crypto";
 import { existsSync as existsSync40, lstatSync, mkdirSync as mkdirSync25, mkdtempSync, readFileSync as readFileSync36, realpathSync as realpathSync7, rmSync as rmSync21, statSync as statSync21, symlinkSync, writeFileSync as writeFileSync23 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { basename as basename15, dirname as dirname28, isAbsolute as isAbsolute14, join as join45, relative as relative19, resolve as resolve20, sep as sep5 } from "node:path";
 
 // dist/contributions/gh-cli.js
 import { execFile as execFile4 } from "node:child_process";
-import { randomUUID as randomUUID23 } from "node:crypto";
+import { randomUUID as randomUUID24 } from "node:crypto";
 import { rmSync as rmSync20, writeFileSync as writeFileSync22 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join44 } from "node:path";
@@ -66074,7 +66138,7 @@ var GhCliContributionTransport = class {
     };
   }
   withBodyFile(body, fn) {
-    const path4 = join44(tmpdir2(), `llmwiki-contribution-${process.pid}-${randomUUID23()}.md`);
+    const path4 = join44(tmpdir2(), `llmwiki-contribution-${process.pid}-${randomUUID24()}.md`);
     writeFileSync22(path4, body, { encoding: "utf8", flag: "wx", mode: 384 });
     return fn(path4).finally(() => rmSync20(path4, { force: true }));
   }
@@ -66649,9 +66713,9 @@ var LocalContributionArtifactRuntime = class {
     }
     const rootPath = mkdtempSync(join45(this.tempRoot, "llmwiki-contribution-"));
     const workspacePath = join45(rootPath, "worktree");
-    const branch = `llmwiki-artifact/${randomUUID24()}`;
+    const branch = `llmwiki-artifact/${randomUUID25()}`;
     const provisional = {
-      artifactId: `artifact:${randomUUID24()}`,
+      artifactId: `artifact:${randomUUID25()}`,
       artifactDigest: sha2566("provisional"),
       rootPath,
       workspacePath,
@@ -67122,8 +67186,8 @@ var CONTRIBUTION_PLAN_SCHEMA_VERSION = 1;
 var CONTRIBUTION_RECEIPT_SCHEMA_VERSION = 1;
 
 // dist/contributions/receipts.js
-import { randomUUID as randomUUID25 } from "node:crypto";
-import { existsSync as existsSync41, mkdirSync as mkdirSync26, readFileSync as readFileSync37, renameSync as renameSync14, rmSync as rmSync22, writeFileSync as writeFileSync24 } from "node:fs";
+import { randomUUID as randomUUID26 } from "node:crypto";
+import { existsSync as existsSync41, mkdirSync as mkdirSync26, readFileSync as readFileSync37, renameSync as renameSync15, rmSync as rmSync22, writeFileSync as writeFileSync24 } from "node:fs";
 import { basename as basename16, dirname as dirname29, isAbsolute as isAbsolute16, join as join46, relative as relative21, resolve as resolve22 } from "node:path";
 function receiptIdentity(receipt2) {
   return `${receipt2.planFingerprint}\0${receipt2.action}`;
@@ -67151,10 +67215,10 @@ function canonicalReceipt2(receipt2) {
 `;
 }
 function atomicReplace3(path4, content) {
-  const temporary = join46(dirname29(path4), `.${basename16(path4)}.${process.pid}.${randomUUID25()}.tmp`);
+  const temporary = join46(dirname29(path4), `.${basename16(path4)}.${process.pid}.${randomUUID26()}.tmp`);
   try {
     writeFileSync24(temporary, content, { encoding: "utf8", flag: "wx" });
-    renameSync14(temporary, path4);
+    renameSync15(temporary, path4);
   } finally {
     rmSync22(temporary, { force: true });
   }
@@ -70276,7 +70340,12 @@ function resolveCompilerPath(runtimeDirectory, environment = process.env) {
   const configured = environment.LLMWIKI_COMPILER_PATH ?? environment.VAULT_MIND_COMPILER_PATH;
   if (configured?.trim())
     return resolve24(configured);
-  const candidates = [resolve24(runtimeDirectory, "../compiler"), resolve24(runtimeDirectory, "../../compiler")];
+  const candidates = [
+    resolve24(runtimeDirectory, "../compiler"),
+    resolve24(runtimeDirectory, "../../compiler"),
+    resolve24(runtimeDirectory, "../../../compiler"),
+    resolve24(runtimeDirectory, "compiler")
+  ];
   return candidates.find((candidate) => existsSync43(join48(candidate, "kb_meta.py"))) ?? candidates[1];
 }
 
@@ -70374,17 +70443,17 @@ function readJsonPayload(inputFile) {
   }
   return parsed;
 }
-function safeCliError(error2) {
+function safeCliError(error2, environment = process.env) {
   const candidate = error2;
   const code = typeof candidate?.code === "number" && Number.isFinite(candidate.code) ? candidate.code : -32e3;
   const rawMessage = typeof candidate?.message === "string" ? candidate.message : String(error2);
-  return { code, message: redactCliErrorText(rawMessage) };
+  return { code, message: redactCliErrorText(rawMessage, environment) };
 }
-function redactCliErrorText(message) {
+function redactCliErrorText(message, environment) {
   let redacted = message;
   const credentialNamePattern = "(?:token|secret|password|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key)";
   const credentialName = new RegExp(credentialNamePattern, "iu");
-  const secretValues = Object.entries(process.env).filter(([name, value]) => credentialName.test(name) && Boolean(value)).map(([, value]) => value).filter((value) => value.length >= 4);
+  const secretValues = Object.entries(environment).filter(([name, value]) => credentialName.test(name) && Boolean(value)).map(([, value]) => value).filter((value) => value.length >= 4);
   for (const value of secretValues)
     redacted = redacted.split(value).join("[REDACTED]");
   const credentialAssignment = new RegExp(`(\\b(?:[A-Za-z][A-Za-z0-9_.-]*)?${credentialNamePattern}[A-Za-z0-9_.-]*\\s*[=:]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,;)}\\]]+)`, "giu");
@@ -70394,7 +70463,7 @@ function redactCliErrorText(message) {
   redacted = redacted.replace(/(^|[\s("'=])\\\\[^\n"'`,;)}\]]+/gu, "$1[redacted-path]");
   redacted = redacted.replace(/(^|[\s("'=])\/(?:[^\s/]+\/)+[^\n"'`,;)}\]]+/gu, "$1[redacted-path]");
   redacted = redacted.replace(/(^|[\s("'=])\/(?![\/\s])[^\s"'`,;)}\]]+/gu, "$1[redacted-path]");
-  return redacted;
+  return redacted.slice(0, 512) || "Research-to-work CLI failed";
 }
 async function executeResearchToWork(args, options = {}) {
   const payload = args.inputFile ? readJsonPayload(args.inputFile) : void 0;
@@ -70467,7 +70536,7 @@ async function main(argv = process.argv.slice(2), options = {}) {
 `);
     return 0;
   } catch (error2) {
-    stderr.write(`${JSON.stringify(safeCliError(error2))}
+    stderr.write(`${JSON.stringify(safeCliError(error2, options.environment ?? process.env))}
 `);
     return 1;
   }
