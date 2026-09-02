@@ -22229,7 +22229,10 @@ function snapshotText(vaultPath2, store, path4) {
 function restoreText(vaultPath2, store, path4, snapshot) {
   try {
     if (snapshot.exists) {
-      writeText2(vaultPath2, store, path4, snapshot.content ?? "");
+      if (store)
+        store.writeText(path4, snapshot.content ?? "", { lock: false });
+      else
+        writeText2(vaultPath2, store, path4, snapshot.content ?? "");
     } else if (store) {
       store.remove(path4, { lock: false });
     } else {
