@@ -222,6 +222,19 @@ Use `source.register` when a URL or existing vault note should become a long-liv
 - `10-Projects/<project>/sources/<platform>/<source>.md` is used when `project` is provided.
 
 Phase 1 supports `inputType=url` and `inputType=vaultPath`. Reserved input types such as `filePath`, `directoryPath`, `repoPath`, and `text` are rejected until a later ingest-run layer exists. Use `source.list` and `source.get` to inspect registered sources.
+## Research-to-Work filesystem-first workflow
+
+The bundled `llmwiki-workflow` binary runs the governed research-to-work loop against a local vault:
+
+```bash
+llmwiki-workflow research-to-work start --vault ./vault --input-file start.json
+llmwiki-workflow research-to-work decide --vault ./vault --flow-id <flow-id> --input-file decision.json
+llmwiki-workflow research-to-work start-work --vault ./vault --flow-id <flow-id> --input-file work.json
+llmwiki-workflow research-to-work verify --vault ./vault --flow-id <flow-id> --input-file verification.json
+llmwiki-workflow research-to-work promote --vault ./vault --flow-id <flow-id> --input-file promotion.json
+```
+
+The decision payload is supplied by a human or an Agent. Citations come from local Evidence Notes, not from an uncited answer. Work Run completion is governed and records the linked issue transition and receipt. Promotion requires a human reviewer (`person:<name>`); an Agent cannot promote its own research draft. URL capture is not guaranteed without the required provider and access configuration. Replay uses the persisted receipt, while stale hashes and changed promotion inputs are rejected.
 
 ## X/Twitter to Obsidian capture
 

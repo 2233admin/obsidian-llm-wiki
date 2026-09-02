@@ -35,6 +35,7 @@
     "platforms:build": "npm run settings:build && npm run agent-domain:build && npm run visual-workspace:build && npm run problem-intake:build",
     "prebuild": "npm run platforms:build",
     "build": "tsc",
+    "rebuild": "npm run build && npm run bundle",
     "dev": "tsc --watch",
     "start": "node bundle.js",
     "start:dev": "node dist/index.js",
@@ -57,7 +58,7 @@
     "bundle:setup": "esbuild dist/scripts/setup.js --bundle --platform=node --target=node20 --format=esm --outfile=setup-cli.js --log-level=warning",
     "bundle:session-archiver": "esbuild dist/scripts/session-archiver.js --bundle --platform=node --target=node20 --format=esm --outfile=session-archiver.js --log-level=warning",
     "bundle:vault-cli": "esbuild dist/scripts/vault-cli.js --bundle --platform=node --target=node20 --format=esm --outfile=vault-cli.js --log-level=warning",
-    "bundle:research-to-work": "esbuild dist/scripts/research-to-work-cli.js --bundle --platform=node --target=node20 --format=esm --outfile=research-to-work-cli.js --log-level=warning",
+    "bundle:research-to-work": "esbuild dist/scripts/research-to-work-cli.js --bundle --platform=node --target=node20 --format=esm --outfile=research-to-work-cli.js --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" --log-level=warning",
     "bundle": "npm run bundle:mcp && npm run bundle:agent-domain-cli && npm run bundle:memu-query && npm run bundle:usage-cli && npm run bundle:recovery-cli && npm run bundle:setup && npm run bundle:session-archiver && npm run bundle:vault-cli && npm run bundle:research-to-work",
     "verify:bundle": "npm run rebuild && node scripts/verify-bundles.mjs"
   },

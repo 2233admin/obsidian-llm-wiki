@@ -200,6 +200,21 @@ quarantine-state: new
 打开 `00-Inbox/AI-Output/{role}/` 目录，值得保留的在 frontmatter 里把 `status: draft` 改成 `reviewed`。长期有效的结论通过 review 移动或重写到 `20-Decisions/`、`30-Architecture/`、`40-Runbooks/`。不想管的也不用动——gardener 会按工种阈值报告 stale 候选。
 
 完整细节：[ai-output-convention.md](ai-output-convention.md)。
+## Research-to-Work：filesystem-first 工作流
+
+打包后的 `llmwiki-workflow` 二进制可以直接针对本地 vault 运行受治理的 research-to-work 闭环：
+
+```bash
+llmwiki-workflow research-to-work start --vault ./vault --input-file start.json
+llmwiki-workflow research-to-work decide --vault ./vault --flow-id <flow-id> --input-file decision.json
+llmwiki-workflow research-to-work start-work --vault ./vault --flow-id <flow-id> --input-file work.json
+llmwiki-workflow research-to-work verify --vault ./vault --flow-id <flow-id> --input-file verification.json
+llmwiki-workflow research-to-work promote --vault ./vault --flow-id <flow-id> --input-file promotion.json
+```
+
+decision payload 由人或 Agent 提供。引用来自本地 Evidence Note，而不是没有出处的回答。Work Run 的完成由治理流程控制，并记录关联 Issue 的状态变更和 receipt。Promotion 必须由人类 reviewer（`person:<name>`）执行，Agent 不能晋升自己的 research draft。没有配置 provider 和访问权限时，URL capture 不保证成功。系统使用已持久化的 receipt 处理精确重放，并拒绝过期 hash 和变更后的 promotion 输入。
+
+这条链路的 review 边界是明确的：Evidence Note 负责可搜索、可引用的本地证据，decision 负责记录明确的人/Agent 决策，Work Run 负责受治理的执行和完成回执，draft 必须停留在 review 状态，只有人类 reviewer 才能将它晋升为项目知识。
 
 ---
 

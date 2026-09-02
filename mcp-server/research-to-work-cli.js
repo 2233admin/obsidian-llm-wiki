@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import{createRequire}from'module';const require=createRequire(import.meta.url);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -8538,7 +8539,7 @@ Provenance: ${refs3.join(", ")}`,
         role: input.role,
         host: input.host,
         objective: input.objective,
-        issue: awaiting.workItemId,
+        issue: slug2,
         transition_token: transitionToken(flowId, "start"),
         provenance: provenanceRefs(awaiting),
         stage: input.stage ?? "think",
@@ -8851,7 +8852,7 @@ function hasEvidenceCitation(citations, evidencePath) {
   return citations.some((citation) => citation === evidencePath || citation.startsWith(`${evidencePath}#`));
 }
 function provenanceRefs(receipt2) {
-  return [
+  return [.../* @__PURE__ */ new Set([
     `source:${receipt2.sourceId}`,
     ...receipt2.ingestRunId ? [`ingest:${receipt2.ingestRunId}`] : [],
     ...receipt2.sourcePath ? [receipt2.sourcePath] : [],
@@ -8860,7 +8861,7 @@ function provenanceRefs(receipt2) {
     ...receipt2.decisionPath ? [receipt2.decisionPath] : [],
     ...receipt2.workItemId ? [receipt2.workItemId] : [],
     ...receipt2.workRunId ? [receipt2.workRunId] : []
-  ].slice(0, MAX_CITATIONS);
+  ])].slice(0, MAX_CITATIONS);
 }
 function queryFingerprint(query2, question, citations) {
   const trace = query2.trace && typeof query2.trace === "object" && !Array.isArray(query2.trace) ? query2.trace : {};

@@ -622,7 +622,7 @@ export function createResearchToWorkCoordinator(
         role: input.role,
         host: input.host,
         objective: input.objective,
-        issue: awaiting.workItemId,
+        issue: slug,
         transition_token: transitionToken(flowId, 'start'),
         provenance: provenanceRefs(awaiting),
         stage: input.stage ?? 'think',
@@ -929,7 +929,7 @@ function hasEvidenceCitation(citations: string[], evidencePath: string): boolean
 }
 
 function provenanceRefs(receipt: ResearchToWorkFlowReceipt): string[] {
-  return [
+  return [...new Set([
     `source:${receipt.sourceId}`,
     ...(receipt.ingestRunId ? [`ingest:${receipt.ingestRunId}`] : []),
     ...(receipt.sourcePath ? [receipt.sourcePath] : []),
@@ -938,7 +938,7 @@ function provenanceRefs(receipt: ResearchToWorkFlowReceipt): string[] {
     ...(receipt.decisionPath ? [receipt.decisionPath] : []),
     ...(receipt.workItemId ? [receipt.workItemId] : []),
     ...(receipt.workRunId ? [receipt.workRunId] : []),
-  ].slice(0, MAX_CITATIONS);
+  ])].slice(0, MAX_CITATIONS);
 }
 function queryFingerprint(query: Record<string, unknown>, question: string, citations: string[]): string {
   const trace = query.trace && typeof query.trace === 'object' && !Array.isArray(query.trace)

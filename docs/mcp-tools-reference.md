@@ -3,7 +3,7 @@
 > Auto-generated from `mcp-server/src/core/operations.ts`.
 > Run `npm run generate-tools-doc` to regenerate. Do not edit by hand.
 
-Total: **213** operations across **26** namespaces.
+Total: **217** operations across **26** namespaces.
 
 ## `vault.*` (32)
 
@@ -1171,7 +1171,7 @@ Export a causal subgraph as Mermaid diagram, Obsidian Canvas JSON, or Graphviz D
 - `format` (string, optional, default: `"mermaid"`, enum: `mermaid` | `canvas` | `dot`) — mermaid | canvas | dot (default: mermaid)
 - `output_path` (string, optional) — Vault-relative path to write canvas file (e.g. "graphs/attention.canvas"). Only used when format=canvas.
 
-## `memory.*` (10)
+## `memory.*` (13)
 
 ### `memory.forget`
 
@@ -1251,6 +1251,43 @@ Create or replace the Markdown memory passport with Goal, Constraints, Decisions
 - `openQuestions` (array, optional) — Open questions for the next session
 - `pointers` (array, optional) — Files, notes, or links worth revisiting
 
+### `memory.project.knowledge.promote`
+
+Promote a human-reviewed project research draft into durable project knowledge.
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `project` (string, required) — Canonical project/<slug> Project ID
+- `recordId` (string, required) — Project-scoped research record identifier
+- `expectedContentHash` (string, required) — Current research draft content hash
+- `reviewer` (string, required) — Human reviewer in person:<name> form
+- `title` (string, required) — Bounded project knowledge title
+- `slug` (string, required) — Safe lowercase destination slug
+- `citations` (array, required) — One or more local citation targets
+- `apply` (boolean, required) — Must be true to perform promotion
+
+### `memory.research.record.save`
+
+Persist a reviewable research/experiment record under the project agent-draft boundary.
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `project` (string, required) — Canonical project/<slug>, alias, or registered project name
+- `recordId` (string, required) — Stable safe record identifier
+- `sessionRefs` (array, optional) — Session IDs supporting this record
+- `question` (string, optional) — Research question or experiment goal
+- `plan` (array, optional) — Research or experiment steps
+- `sources` (array, optional) — Source URLs or local evidence references
+- `observations` (array, optional) — Observed results
+- `decisions` (array, optional) — Reviewable decisions
+- `uncertainties` (array, optional) — Unresolved questions or conflicts
+- `nextHandoff` (string, optional) — Next-agent handoff
+- `reviewStatus` (string, optional, default: `"draft"`, enum: `draft` | `reviewed` | `promoted`)
+
 ### `memory.session.list`
 
 List timestamped Markdown session notes for the current actor, newest first.
@@ -1261,6 +1298,21 @@ List timestamped Markdown session notes for the current actor, newest first.
 
 - `project` (string, optional) — Optional project key; reads from 10-Projects/<project>/agents/<actor>/memory
 - `limit` (number, optional, default: `20`) — Maximum sessions to return (default: 20)
+
+### `memory.session.record.import`
+
+Import one vault-relative JSON session fixture into session-record/v1 and persist redacted evidence locally.
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `project` (string, required) — Canonical project/<slug>, alias, or registered project name
+- `filePath` (string, required) — Vault-relative JSON session fixture; never passed to source.register
+- `host` (string, optional) — Session host, e.g. codex or claude
+- `capturedAt` (string, optional) — Fallback ISO timestamp for unavailable fixtures
+- `workspace` (string, optional) — Optional workspace binding reference
+- `branch` (string, optional) — Optional branch name
 
 ### `memory.session.save`
 
@@ -1289,7 +1341,7 @@ Persist a named memory across MCP sessions. Use for inferences, user preferences
 - `value` (string, required) — Memory content (Markdown supported)
 - `tags` (array, optional) — Optional tags for grouping, e.g. ["project", "decision"]
 
-## `project.*` (24)
+## `project.*` (25)
 
 ### `project.base.export`
 
@@ -1340,6 +1392,18 @@ Append a comment to a sibling 01-Projects/<project>/issues/<slug>.comments.md (d
 - `body` (string, required) — Comment Markdown body
 - `actor` (string, optional) — Comment actor; defaults to collaboration actor
 - `session` (string, optional) — Optional session/thread id
+
+### `project.context.compile`
+
+Compile a cited, read-only project-context/v1 from durable Session and research records.
+
+**Mutating:** no
+
+**Parameters:**
+
+- `project` (string, required) — Canonical project/<slug>, alias, or registered project name
+- `format` (string, optional, default: `"json"`, enum: `json` | `markdown`)
+- `staleAfterMs` (number, optional) — Age threshold for stale evidence; default is 30 days
 
 ### `project.context.doctor`
 
