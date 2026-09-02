@@ -149,6 +149,14 @@ test('receipt alias markers recover an interrupted provisional-to-canonical rena
     });
     store.write(provisional);
     store.prepareAlias?.(provisional.flowId, provisional.inputFingerprint, canonical.flowId, canonical.inputFingerprint);
+    assert.equal(store.recoverAlias?.(provisional.flowId, provisional.inputFingerprint), undefined);
+    assert.equal(store.read(provisional.flowId)?.stage, 'failed');
+    store.update(provisional.flowId, 'failed', (current) => ({
+      ...current,
+      stage: 'awaiting_decision',
+      failedStage: undefined,
+    }));
+    store.prepareAlias?.(provisional.flowId, provisional.inputFingerprint, canonical.flowId, canonical.inputFingerprint);
     store.write(canonical);
     const recovered = store.recoverAlias?.(provisional.flowId, provisional.inputFingerprint);
     assert.equal(recovered?.flowId, canonical.flowId);
@@ -668,12 +676,29 @@ test('start rejects sensitive query selection before receipt or staged-input per
     const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha'));
     const dangerousSelections = [
       { apiKey: 'super-secret-canary' },
+      { apiToken: 'secret' },
       { accessKey: 'AKIA1234567890ABCD' },
       { access_key: 'secret' },
       { accessKeyId: 'secret' },
       { awsSecretAccessKey: 'secret' },
       { sessionToken: 'secret' },
       { oauthToken: 'secret' },
+      { apiSecret: 'secret' },
+      { secretKey: 'secret' },
+      { dbPassword: 'secret' },
+      { githubToken: 'secret' },
+      { openaiApiKey: 'secret' },
+      { signingKey: 'secret' },
+      { encryptionKey: 'secret' },
+      { mode: 'apiToken=secret' },
+      { mode: 'token:secret' },
+      { mode: 'authorization:secret' },
+      { mode: 'AWS_SESSION_TOKEN=secret' },
+      { mode: 'ASIA1234567890ABCDEF' },
+      { mode: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature12345' },
+      { npmToken: 'secret' },
+      { basicAuth: 'secret' },
+      { credentials: 'secret' },
       { authorizationHeader: 'Bearer secret' },
       { jwt: 'secret' },
       { headers: { authorization: 'secret' } },

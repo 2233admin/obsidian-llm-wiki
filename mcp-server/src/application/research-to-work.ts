@@ -167,7 +167,7 @@ const RECOVERABLE_STAGES: ResearchToWorkStage[] = [
 const RECEIPT_ROOT = '01-Projects';
 const RECEIPT_NAMESPACE = 'research-to-work';
 const SCHEMA_VERSION = 'research-to-work/v1' as const;
-const SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(?:api[-_]?key|access[-_]?key(?:id)?|access[-_]?token|refresh[-_]?token|auth(?:entication|orization)?[-_]?token|authorization[-_]?header|bearer[-_]?token|client[-_]?secret|aws[-_]?secret[-_]?access[-_]?key|session[-_]?token|oauth[-_]?token|secret(?:name|value)?|token(?:name|value)?|jwt|headers|password|passwd|authorization|cookie|credential|private[-_]?key)(?:$|[-_.])/iu;
+const SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(?:api[-_]?key|api[-_]?token|api[-_]?secret|access[-_]?key(?:id)?|access[-_]?token|refresh[-_]?token|auth(?:entication|orization)?[-_]?token|authorization[-_]?header|bearer[-_]?token|client[-_]?secret|aws[-_]?secret[-_]?access[-_]?key|session[-_]?token|oauth[-_]?token|secret(?:name|value|key)?|token(?:name|value)?|jwt|headers?|password|passwd|authorization|cookie|credentials?|private[-_]?key|db[-_]?password|github[-_]?token|openai[-_]?api[-_]?key|signing[-_]?key|encryption[-_]?key|npm[-_]?token|basic[-_]?auth)(?:$|[-_.])/iu;
 const PROJECT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/u;
 const SAFE_FLOW_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -279,7 +279,28 @@ export function createResearchToWorkReceiptStore(
           throw new Error('Research-to-Work alias marker identity is invalid');
         }
         const targetPath = receiptPath(vaultPath, projectSlug, marker.targetFlowId);
-        if (!existsSync(targetPath)) return undefined;
+        if (!existsSync(targetPath)) {
+          if (existsSync(sourcePath)) {
+            const source = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
+            if (source.inputFingerprint !== expectedInputFingerprint
+              || (source.stage !== 'awaiting_decision' && !(source.stage === 'failed' && source.failedStage === 'awaiting_decision'))) {
+              throw new Error('Research-to-Work provisional receipt changed; reconciliation is rejected');
+            }
+            if (source.stage === 'awaiting_decision') {
+              atomicJson(markerPath, { flowId, expectedInputFingerprint, targetFlowId: marker.targetFlowId, targetInputFingerprint: marker.targetInputFingerprint });
+              atomicJson(sourcePath, {
+                ...source,
+                stage: 'failed',
+                failedStage: 'awaiting_decision',
+                lastOperation: 'alias-recovery-pending-target',
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          } else {
+            rmSync(markerPath, { force: true });
+          }
+          return undefined;
+        }
         const target = parseReceipt(JSON.parse(readFileSync(targetPath, 'utf8')) as unknown, canonicalProjectId);
         if (target.inputFingerprint !== marker.targetInputFingerprint) {
           throw new Error('Research-to-Work alias target changed; reconciliation is rejected');
@@ -442,9 +463,13 @@ function assertSafeSelection(value: unknown, path = 'selection'): void {
 }
 function containsSensitiveSelectionValue(value: string): boolean {
   return /(?:^|\s)(?:bearer|basic)\s+\S+/iu.test(value)
-    || /(?:^|[?&\s])(?:api[-_]?key|access[-_]?key(?:id)?|access[-_]?token|refresh[-_]?token|client[-_]?secret|aws[-_]?secret[-_]?access[-_]?key|session[-_]?token|oauth[-_]?token|password|passwd|secret|authorization|cookie)=[^&\s]+/iu.test(value)
+    || /(?:^|[?&\s{,])(?:api[-_]?(?:key|token|secret)|access[-_]?(?:key|token)|refresh[-_]?token|client[-_]?secret|aws[-_]?(?:secret[-_]?access[-_]?key|session[-_]?token)|session[-_]?token|oauth[-_]?token|password|passwd|secret|token|authorization|cookie|credentials?|basic[-_]?auth)[:=][^&\s,}]+/iu.test(value)
     || /-----BEGIN [A-Z ]*PRIVATE KEY-----/u.test(value)
-    || /\b(?:AKIA[0-9A-Z]{16}|(?:sk|gh[pousr]|github_pat|npm|pypi)[-_][A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/u.test(value);
+    || /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u.test(value)
+    || /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/u.test(value)
+    || /\b(?:sk|gh[pousr]|github_pat|npm|pypi)[-_][A-Za-z0-9_-]{8,}\b/u.test(value)
+    || /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/u.test(value)
+    || /\bAIza[0-9A-Za-z_-]{20,}\b/u.test(value);
 }
 function canonicalSelectionJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalSelectionJson).join(',')}]`;
