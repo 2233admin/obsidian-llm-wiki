@@ -439,6 +439,17 @@ test('start rejects credential-bearing URL queries and conflicting source descri
       })),
       /source descriptor input conflicts/u,
     );
+    const callsBeforeUnsafeRegistryDescriptors = catalog.calls.length;
+    for (const unsafeInput of ['/Notes/intended.md', 'Notes/archive/../../Notes/intended.md', 'C:/Notes/intended.md']) {
+      await assert.rejects(
+        () => coordinator.start(startInput({
+          sourceId: 'source-1',
+          source: { inputType: 'vaultPath', input: unsafeInput },
+        })),
+        /safe relative vault path|outside the vault/u,
+      );
+    }
+    assert.equal(catalog.calls.length, callsBeforeUnsafeRegistryDescriptors);
   } finally {
     rmSync(descriptorVault, { recursive: true, force: true });
   }

@@ -8693,13 +8693,16 @@ function assertSourceDescriptor(canonicalSourceId, source, inputType) {
   if (inputType === "url" && boundedSourceId(descriptorInput, "source descriptor input") !== canonicalSourceId) {
     throw new Error("Research-to-Work source descriptor input conflicts with source ID");
   }
-  if (inputType === "vaultPath" && canonicalSourceId.includes("/") && normalizeVaultPath(descriptorInput) !== normalizeVaultPath(canonicalSourceId)) {
-    throw new Error("Research-to-Work source descriptor input conflicts with source ID");
+  if (inputType === "vaultPath") {
+    const normalizedDescriptor = normalizeVaultPath(descriptorInput);
+    if (canonicalSourceId.includes("/") && normalizedDescriptor !== normalizeVaultPath(canonicalSourceId)) {
+      throw new Error("Research-to-Work source descriptor input conflicts with source ID");
+    }
   }
 }
 function normalizeVaultPath(value) {
   const normalized2 = value.replaceAll("\\", "/");
-  if (normalized2.startsWith("/")) {
+  if (normalized2.startsWith("/") || /^[A-Za-z]:\//u.test(normalized2)) {
     throw new Error("Research-to-Work source descriptor input must be a safe relative vault path");
   }
   const segments = [];
