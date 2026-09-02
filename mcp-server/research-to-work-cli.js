@@ -8698,13 +8698,18 @@ function assertSourceDescriptor(canonicalSourceId, source, inputType) {
   }
 }
 function normalizeVaultPath(value) {
+  const normalized2 = value.replaceAll("\\", "/");
+  if (normalized2.startsWith("/")) {
+    throw new Error("Research-to-Work source descriptor input must be a safe relative vault path");
+  }
   const segments = [];
-  for (const segment of value.replaceAll("\\", "/").split("/")) {
+  for (const segment of normalized2.split("/")) {
     if (!segment || segment === ".")
       continue;
     if (segment === "..") {
-      if (!segments.length)
-        return "";
+      if (segments.length <= 1) {
+        throw new Error("Research-to-Work source descriptor input must not traverse outside the vault");
+      }
       segments.pop();
       continue;
     }

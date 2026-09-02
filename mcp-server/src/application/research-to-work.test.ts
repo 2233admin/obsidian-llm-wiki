@@ -816,6 +816,17 @@ test('start derives Evidence provenance from replay receipts and returns an exac
       }),
       /source descriptor input conflicts/u,
     );
+    const callsBeforeUnsafeDescriptors = catalog.calls.length;
+    for (const unsafeInput of ['/Notes/intended.md', 'Notes/archive/../../Notes/intended.md']) {
+      await assert.rejects(
+        () => createResearchToWorkCoordinator(catalog, receiptStore).start({
+          ...pathInput,
+          source: { inputType: 'vaultPath', input: unsafeInput },
+        }),
+        /safe relative vault path|outside the vault/u,
+      );
+    }
+    assert.equal(catalog.calls.length, callsBeforeUnsafeDescriptors);
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
