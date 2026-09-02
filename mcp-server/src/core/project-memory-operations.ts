@@ -3,11 +3,12 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { badRequest, conflict, notFound } from './types.js';
 import type { Operation, OperationContext } from './types.js';
 import { memoryPolicyBasePath } from './write-policy.js';
@@ -508,11 +509,29 @@ function promotionReviewer(value: unknown): string {
 
 function promotionTitle(value: unknown): string {
   if (typeof value !== 'string') throw badRequest('title must be a string');
-  const title = value.trim();
+  const title = redactPromotionText(value.trim());
   if (!title || title.length > MAX_PROMOTION_TITLE) throw badRequest('title must be non-empty and bounded');
   return title;
 }
 
+function redactPromotionText(value: string): string {
+  let sanitized = value.replace(
+    /(^|[^\p{L}\p{N}_])file:\/\/[^\s"'`),\]}]+/gu,
+    '$1[redacted-path]',
+  );
+  sanitized = sanitized.replace(
+    /(^|[^\p{L}\p{N}_])[A-Za-z]:[\\/][^\s"'`),\]}]+/gu,
+    '$1[redacted-path]',
+  );
+  sanitized = sanitized.replace(
+    /(^|[^\p{L}\p{N}_])\\\\[^\\/\s"'`),\]}]+[\\/][^\s"'`),\]}]+/gu,
+    '$1[redacted-path]',
+  );
+  return sanitized.replace(
+    /(^|[^\p{L}\p{N}_/])\/(?!\/)[^\s"'`),\]}]+/gu,
+    '$1[redacted-path]',
+  );
+}
 function promotionSlug(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value.trim()) || value.trim().length > 128) {
     throw badRequest('slug must be a safe lowercase kebab-case segment');
@@ -586,11 +605,25 @@ function writeText(vaultPath: string, store: VaultStore | undefined, path: strin
     store.writeText(path, content);
     return;
   }
-  const fullPath = resolve(vaultPath, ...path.split('/'));
-  mkdirSync(join(fullPath, '..'), { recursive: true });
+  const fullPath = safeFallbackWritePath(vaultPath, path);
+  mkdirSync(dirname(fullPath), { recursive: true });
   writeFileSync(fullPath, content, 'utf8');
 }
 
+function safeFallbackWritePath(vaultPath: string, path: string): string {
+  const root = realpathSync(vaultPath);
+  const fullPath = resolve(vaultPath, ...path.split('/'));
+  let existing = fullPath;
+  while (!existsSync(existing)) {
+    const parent = dirname(existing);
+    if (parent === existing) throw badRequest('path escapes vault');
+    existing = parent;
+  }
+  const realTarget = realpathSync(existing);
+  const relativeTarget = relative(root, realTarget);
+  if (relativeTarget.startsWith('..') || isAbsolute(relativeTarget)) throw badRequest('path escapes vault');
+  return fullPath;
+}
 function saveResearchRecord(
   vaultPath: string,
   store: VaultStore | undefined,
@@ -738,8 +771,8 @@ function writeJson(vaultPath: string, store: VaultStore | undefined, relativePat
     store.writeText(relativePath, content);
     return;
   }
-  const fullPath = resolve(vaultPath, ...relativePath.split('/'));
-  mkdirSync(join(fullPath, '..'), { recursive: true });
+  const fullPath = safeFallbackWritePath(vaultPath, relativePath);
+  mkdirSync(dirname(fullPath), { recursive: true });
   writeFileSync(fullPath, content, 'utf8');
 }
 

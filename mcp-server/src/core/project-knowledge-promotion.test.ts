@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { FileVaultStore } from '../vault/store.js';
@@ -101,6 +101,50 @@ test('a destination/draft write failure rolls back both mutations and retains on
     assert.equal(JSON.stringify(failingStore.writes).includes('C:\\'), false);
   } finally {
     rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('promotion receipts redact drive and Unix absolute paths in titles', async () => {
+  for (const title of ['Result C:\\Users\\secret', 'Result /workspace/private']) {
+    const vault = fixture();
+    try {
+      const { recordId, contentHash } = await saveDraft(vault);
+      const result = await promotionOperation(vault).handler(context(vault), {
+        ...basePromotion,
+        recordId,
+        expectedContentHash: contentHash,
+        title,
+      }) as { receipt: { title: string } };
+      const serializedDraft = readFileSync(join(vault, '10-Projects', 'alpha', 'agents', 'agent', 'research', 'records', 'draft-1.json'), 'utf8');
+      const note = readFileSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md'), 'utf8');
+      assert.equal(result.receipt.title, 'Result [redacted-path]');
+      assert.equal(serializedDraft.includes('Users\\\\secret'), false);
+      assert.equal(serializedDraft.includes('/workspace/private'), false);
+      assert.equal(note.includes('Users\\\\secret'), false);
+      assert.equal(note.includes('/workspace/private'), false);
+    } finally {
+      rmSync(vault, { recursive: true, force: true });
+    }
+  }
+});
+
+test('fallback promotion writes reject a symlinked project destination outside the vault', async () => {
+  const vault = fixture();
+  const outside = mkdtempSync(join(tmpdir(), 'llmwiki-project-knowledge-outside-'));
+  try {
+    const { recordId, contentHash } = await saveDraft(vault);
+    const knowledgePath = join(vault, '10-Projects', 'alpha', 'knowledge');
+    symlinkSync(outside, knowledgePath, 'junction');
+    await assert.rejects(
+      () => promotionOperation(vault).handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash }),
+      /path escapes vault/u,
+    );
+    assert.equal(existsSync(join(outside, 'evidence-first-result.md')), false);
+    const draft = JSON.parse(readFileSync(join(vault, '10-Projects', 'alpha', 'agents', 'agent', 'research', 'records', 'draft-1.json'), 'utf8')) as { reviewStatus: string };
+    assert.equal(draft.reviewStatus, 'reviewed');
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });
 
