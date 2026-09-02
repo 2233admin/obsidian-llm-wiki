@@ -136,7 +136,7 @@ export function readJsonPayload(inputFile: string): Record<string, unknown> {
 }
 
 /** Convert operational errors to a stable, secret-safe stderr shape. */
-export function safeCliError(error: unknown): CliError {
+export function safeCliError(error: unknown, environment: NodeJS.ProcessEnv = process.env): CliError {
   const candidate = error as { code?: unknown; message?: unknown };
   const code = typeof candidate?.code === "number" && Number.isFinite(candidate.code)
     ? candidate.code
@@ -144,14 +144,14 @@ export function safeCliError(error: unknown): CliError {
   const rawMessage = typeof candidate?.message === "string"
     ? candidate.message
     : String(error);
-  return { code, message: redactCliErrorText(rawMessage) };
+  return { code, message: redactCliErrorText(rawMessage, environment) };
 }
 
-function redactCliErrorText(message: string): string {
+function redactCliErrorText(message: string, environment: NodeJS.ProcessEnv): string {
   let redacted = message;
   const credentialNamePattern = "(?:token|secret|password|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key)";
   const credentialName = new RegExp(credentialNamePattern, "iu");
-  const secretValues = Object.entries(process.env)
+  const secretValues = Object.entries(environment)
     .filter(([name, value]) => credentialName.test(name) && Boolean(value))
     .map(([, value]) => value!)
     .filter((value) => value.length >= 4);
@@ -172,7 +172,7 @@ function redactCliErrorText(message: string): string {
     /(^|[\s("'=])\/(?![\/\s])[^\s"'`,;)}\]]+/gu,
     "$1[redacted-path]",
   );
-  return redacted;
+  return redacted.slice(0, 512) || "Research-to-work CLI failed";
 }
 
 export async function executeResearchToWork(
@@ -258,7 +258,7 @@ export async function main(
     stdout.write(`${JSON.stringify(result)}\n`);
     return 0;
   } catch (error) {
-    stderr.write(`${JSON.stringify(safeCliError(error))}\n`);
+    stderr.write(`${JSON.stringify(safeCliError(error, options.environment ?? process.env))}\n`);
     return 1;
   }
 }

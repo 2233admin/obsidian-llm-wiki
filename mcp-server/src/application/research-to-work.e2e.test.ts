@@ -94,7 +94,7 @@ function runCliRaw(
       LLMWIKI_COMPILER_PATH: COMPILER,
       VAULT_MIND_PYTHON: PYTHON,
       VAULT_MIND_ACTOR: 'codex',
-      VAULT_MIND_ROLE: 'agent',
+      VAULT_MIND_ROLE: 'human',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -128,7 +128,7 @@ function runCliExpectFailure(
         LLMWIKI_COMPILER_PATH: COMPILER,
         VAULT_MIND_PYTHON: PYTHON,
         VAULT_MIND_ACTOR: 'codex',
-        VAULT_MIND_ROLE: 'agent',
+        VAULT_MIND_ROLE: 'human',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -320,7 +320,7 @@ test('research-to-work bundled CLI closes the filesystem-first loop and its secu
     assert.deepEqual(snapshotFiles(vault), beforeSelfPromotion);
 
     const promotionPayload = {
-      reviewer: 'person:alice',
+      reviewer: 'person:codex',
       expectedContentHash: verified.draftContentHash,
       title: 'Alpha filesystem research',
       slug: 'alpha-research',
@@ -332,7 +332,7 @@ test('research-to-work bundled CLI closes the filesystem-first loop and its secu
     const promotedPath = join(vault, promoted.promotedKnowledgePath);
     const promotedMarkdown = readFileSync(promotedPath, 'utf8');
     assert.match(promotedMarkdown, /llmwiki_type: project_knowledge/u);
-    assert.match(promotedMarkdown, /reviewed-by: person:alice/u);
+    assert.match(promotedMarkdown, /reviewed-by: person:codex/u);
     assert.match(promotedMarkdown, new RegExp((verified.researchDraftPath as string).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'u'));
     assert.match(promotedMarkdown, new RegExp(evidencePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'u'));
 

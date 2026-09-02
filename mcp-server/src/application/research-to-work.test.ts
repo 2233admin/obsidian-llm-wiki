@@ -391,6 +391,14 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
       /staged input exceeds/u,
     );
     assert.throws(() => store.write(receipt({ evidencePath: 'C:\\absolute\\local\\path' })), /path/u);
+    const privateStageFlowId = 'research-to-work/alpha/private-stage';
+    store.writeStageInput?.(privateStageFlowId, 'failed', { note: '/workspace/private/note.md' });
+    const privateStage = readFileSync(
+      join(vault, '01-Projects/alpha/runs/research-to-work/private-stage.json.failed.input.json'),
+      'utf8',
+    );
+    assert.equal(privateStage.includes('/workspace/private'), false);
+    assert.match(privateStage, /redacted-path/u);
 
     const unsafeText = store.write(receipt({
       citations: ['/workspace/secret.txt', '/opt/app/file', '\\\\server\\share\\secret', '//server/share/secret', 'https://example.com/article', 'HTTP://EXAMPLE.COM/A', 'HTTPS://EXAMPLE.COM/A'],

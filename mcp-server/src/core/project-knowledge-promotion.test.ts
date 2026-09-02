@@ -104,7 +104,7 @@ test('promotion rejects agent reviewers, stale hashes, missing apply, invalid ci
     await assert.rejects(() => invoke({ slug: '../escape' }), /slug/u);
     await operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash });
     await assert.rejects(() => invoke({ title: 'Changed title' }), /changed replay/u);
-    await assert.rejects(() => invoke({ reviewer: 'person:other' }), /changed replay/u);
+    await assert.rejects(() => invoke({ reviewer: 'person:other' }), /(?:changed replay|authenticated actor)/u);
     await assert.rejects(() => invoke({ citations: ['00-Inbox/Evidence/other.md'] }), /changed replay/u);
   } finally {
     rmSync(vault, { recursive: true, force: true });
@@ -134,8 +134,12 @@ test('promotion locks the resolved cross-actor draft before its CAS reread', asy
     const raceStore = new CrossActorDraftMutationStore(vault);
     const operation = makeProjectMemoryOps(vault, { store: raceStore }).find((item) => item.name === 'memory.project.knowledge.promote')!;
     await assert.rejects(
-      () => operation.handler(context(vault, 'agent'), { ...basePromotion, recordId, expectedContentHash: contentHash }),
+      () => operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash }),
       /draft content hash is stale/u,
+    );
+    await assert.rejects(
+      () => operation.handler(context(vault, 'curry', 'agent'), { ...basePromotion, recordId, expectedContentHash: contentHash }),
+      /authenticated human/u,
     );
     assert.equal(existsSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md')), false);
     const mutated = JSON.parse(readFileSync(join(vault, '10-Projects', 'alpha', 'agents', 'other-agent', 'research', 'records', 'draft-1.json'), 'utf8')) as { contentHash: string };
@@ -345,11 +349,11 @@ function promotionOperation(vault: string) {
   return makeProjectMemoryOps(vault).find((item) => item.name === 'memory.project.knowledge.promote')!;
 }
 
-function context(vaultPath: string, actor = 'agent'): OperationContext {
+function context(vaultPath: string, actor = 'curry', role: 'human' | 'agent' = 'human'): OperationContext {
   return {
     vault: { execute: async () => ({}) },
     adapters: null,
-    config: { vault_path: vaultPath, collaboration: { actor, role: 'agent' } },
+    config: { vault_path: vaultPath, collaboration: { actor, role } },
     logger: { info() {}, warn() {}, error() {} },
     dryRun: false,
   };

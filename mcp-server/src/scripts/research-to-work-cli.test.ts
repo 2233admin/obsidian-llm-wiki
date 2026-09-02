@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mock, test } from "node:test";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { FilesystemAdapter } from "../adapters/filesystem.js";
 import { LegacyCompileRunAdapter } from "../compile/compile-run-port.js";
-import { createCliRuntime } from "../application/cli-runtime.js";
+import { createCliRuntime, resolveCompilerPath } from "../application/cli-runtime.js";
 import {
   main,
   parseArgs,
@@ -76,8 +76,21 @@ test("safeCliError redacts Unix, file URLs, drive, UNC, and credential values", 
     else process.env.CUSTOM_ACCESS_TOKEN = previous;
   }
 });
+test("safeCliError uses injected environment and bounds redacted output", () => {
+  const secret = "injected-cli-secret";
+  const message = `${"x".repeat(2_000)} ${secret} ${"y".repeat(2_000)}`;
+  const error = safeCliError(new Error(message), { INJECTED_TOKEN: secret });
+  assert.ok(error.message.length <= 512);
+  assert.doesNotMatch(error.message, /injected-cli-secret/u);
+});
 
+
+test("bundled CLI compiler resolution finds the packaged repo compiler without environment overrides", () => {
+  const repoRoot = resolve(process.cwd());
+  assert.equal(resolveCompilerPath(repoRoot, {}), join(repoRoot, "compiler"));
+});
 test("createCliRuntime disposes initialized resources when bootstrap fails", async () => {
+
   const vaultPath = mkdtempSync(join(tmpdir(), "research-to-work-cli-bootstrap-"));
   let disposed = 0;
   const disposeMock = mock.method(FilesystemAdapter.prototype, "dispose", async () => {

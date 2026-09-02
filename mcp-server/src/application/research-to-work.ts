@@ -370,8 +370,19 @@ export function createResearchToWorkReceiptStore(
     },
     writeStageInput(flowId, stage, value) {
       if (!isRecord(value)) throw new Error('Research-to-Work staged input must be an object');
-      assertSafeSelection(value);
-      const payload = { flowId, value };
+      const rawPayload = { flowId, value };
+      const rawSerialized = JSON.stringify(rawPayload);
+      const rawPrettySerialized = JSON.stringify(rawPayload, null, 2);
+      if (
+        Buffer.byteLength(`${rawSerialized}\n`, 'utf8') > MAX_STAGE_INPUT_BYTES
+        || Buffer.byteLength(`${rawPrettySerialized}\n`, 'utf8') > MAX_STAGE_INPUT_BYTES
+      ) {
+        throw new Error('Research-to-Work staged input exceeds its size limit');
+      }
+      const safeValue = boundedRecoveryValue(value, 0);
+      if (!isRecord(safeValue)) throw new Error('Research-to-Work staged input must be an object');
+      assertSafeSelection(safeValue);
+      const payload = { flowId, value: safeValue };
       const serialized = JSON.stringify(payload, null, 2);
       if (Buffer.byteLength(`${serialized}\n`, 'utf8') > MAX_STAGE_INPUT_BYTES) {
         throw new Error('Research-to-Work staged input exceeds its size limit');
@@ -393,7 +404,7 @@ export function createResearchToWorkReceiptStore(
         }
         assertReceiptPathSafe(vaultPath, `${sourcePath}.alias.json`);
         if (existsSync(`${sourcePath}.alias.json`)) throw new Error('Research-to-Work alias reconciliation is in progress');
-        withReceiptLock(vaultPath, path, () => atomicJson(path, { flowId, value }));
+        withReceiptLock(vaultPath, path, () => atomicJson(path, payload));
       });
       return relative(vaultPath, path).replaceAll('\\', '/');
     },
@@ -1438,6 +1449,9 @@ export function createResearchToWorkCoordinator(
             updatedAt: new Date().toISOString(),
           }));
           throw new Error('Work Run leave outcome-unknown; inspect before retrying');
+        }
+        if (route.state !== 'accepted') {
+          throw new Error('Work Run leave did not produce an accepted completion');
         }
         const leaveReceipt = leaveResult.receipt === undefined ? {} : asRecord(leaveResult.receipt);
         const leaveReceiptFingerprint = typeof route.fingerprint === 'string'

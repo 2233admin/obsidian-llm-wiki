@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { makeConversationOps } from './conversation.js';
+import { makeConversationOps, withFileLock } from './conversation.js';
 import type { Operation, OperationContext } from '../core/types.js';
 
 function ctx(actor = 'codex'): OperationContext {
@@ -30,6 +30,20 @@ function registerProject(root: string): void {
     'utf-8',
   );
 }
+
+test('conversation lock release preserves a successor owner installed in the critical section', () => {
+  const root = mkdtempSync(join(tmpdir(), 'llmwiki-conversation-lock-'));
+  const fullPath = join(root, 'decision.md');
+  const lockPath = `${fullPath}.lock`;
+  try {
+    withFileLock(fullPath, () => {
+      writeFileSync(lockPath, '{"owner":"successor:C"}', 'utf8');
+    });
+    assert.equal(readFileSync(lockPath, 'utf8'), '{"owner":"successor:C"}');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('conversation decision capture renders project-scoped template', async () => {
   const root = mkdtempSync(join(tmpdir(), 'llmwiki-conversation-'));

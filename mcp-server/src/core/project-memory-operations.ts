@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { badRequest, conflict, notFound } from './types.js';
+import { badRequest, conflict, makeErr, notFound } from './types.js';
 import type { Operation, OperationContext } from './types.js';
 import { memoryPolicyBasePath } from './write-policy.js';
 import { resolveProjectContext } from '../project/project-context.js';
@@ -323,9 +323,19 @@ function promoteProjectKnowledge(
 function promoteProjectKnowledgeLockedBody(
   vaultPath: string,
   store: VaultStore | undefined,
-  _ctx: OperationContext,
+  ctx: OperationContext,
   params: Record<string, unknown>,
 ): Record<string, unknown> {
+  const reviewer = promotionReviewer(params.reviewer);
+  const role = ctx.config.collaboration?.role;
+  if (!role || !new Set(['human', 'approver', 'admin']).has(role)) {
+    throw makeErr(-32403, 'Project knowledge promotion requires an authenticated human, approver, or admin');
+  }
+  const actor = ctx.config.collaboration?.actor?.trim();
+  const reviewerIdentity = typeof params.reviewer === 'string' ? params.reviewer.trim() : '';
+  if (!actor || reviewerIdentity !== `person:${actor}`) {
+    throw makeErr(-32403, 'Promotion reviewer must match the authenticated actor');
+  }
   if (params.apply !== true) throw badRequest('apply=true is required for project knowledge promotion');
   const project = resolveProjectContext(vaultPath, params.project as string, 'memory.project.knowledge.promote', {
     recordCompatibility: false,
@@ -334,7 +344,6 @@ function promoteProjectKnowledgeLockedBody(
 
   const recordId = safeSegment(params.recordId, 'recordId');
   const expectedContentHash = promotionHash(params.expectedContentHash);
-  const reviewer = promotionReviewer(params.reviewer);
   const title = promotionTitle(params.title);
   const slug = promotionSlug(params.slug);
   const citations = promotionCitations(params.citations);

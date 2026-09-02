@@ -1,13 +1,16 @@
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import type { Operation, OperationContext } from '../core/types.js';
 import { makeErr } from '../core/types.js';
 import { memoryPolicyBasePath, resultPath, touchMarkdown } from '../core/write-policy.js';
@@ -28,33 +31,72 @@ interface DecisionListItem {
   preview: string;
   status: string;
   captured_at: string;
-  tags: string[];
+}
+function restoreDisplacedLock(displaced: string, lockPath: string): void {
+  try {
+    linkSync(displaced, lockPath);
+    rmSync(displaced, { force: true });
+  } catch {
+    // A successor owns the canonical lock or the displaced lock remains recoverable.
+  }
 }
 
-function withFileLock<T>(fullPath: string, fn: () => T): T {
+function displaceLockIfUnchanged(lockPath: string, expected: string): boolean {
+  const displaced = `${lockPath}.stale-${randomUUID()}`;
+  try {
+    renameSync(lockPath, displaced);
+    const actual = readFileSync(displaced, 'utf8');
+    if (actual !== expected) {
+      restoreDisplacedLock(displaced, lockPath);
+      return false;
+    }
+    rmSync(displaced, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function releaseOwnedLock(lockPath: string, ownerPayload: string): void {
+  const displaced = `${lockPath}.release-${randomUUID()}`;
+  try {
+    renameSync(lockPath, displaced);
+    const actual = readFileSync(displaced, 'utf8');
+    if (actual === ownerPayload) rmSync(displaced, { force: true });
+    else restoreDisplacedLock(displaced, lockPath);
+  } catch {
+    // A recovered or already-released lock is not ours to remove.
+  }
+}
+export function withFileLock<T>(fullPath: string, fn: () => T): T {
   const lockPath = `${fullPath}.lock`;
-  const acquire = () =>
-    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }), {
-      encoding: 'utf-8',
-      flag: 'wx',
-    });
+  const ownerPayload = JSON.stringify({ owner: `${process.pid}:${randomUUID()}`, pid: process.pid, timestamp: Date.now() });
+  let ownerWritten = false;
+  const acquire = () => {
+    writeFileSync(lockPath, ownerPayload, { encoding: 'utf8', flag: 'wx' });
+    ownerWritten = true;
+  };
   try {
     acquire();
   } catch (e: unknown) {
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-    const ageMs = existsSync(lockPath) ? Date.now() - statSync(lockPath).mtimeMs : LOCK_TTL_MS + 1;
-    if (ageMs < LOCK_TTL_MS) throw makeErr(-32010, `Lock conflict on ${basename(fullPath)}`);
-    rmSync(lockPath, { force: true });
+    let observed = '';
+    let ageMs = LOCK_TTL_MS + 1;
+    try {
+      observed = readFileSync(lockPath, 'utf8');
+      ageMs = Date.now() - statSync(lockPath).mtimeMs;
+    } catch {
+      // Treat a disappearing lock as a conflict; the next acquire is authoritative.
+    }
+    if (ageMs < LOCK_TTL_MS || !displaceLockIfUnchanged(lockPath, observed)) {
+      throw makeErr(-32010, `Lock conflict on ${basename(fullPath)}`);
+    }
     acquire();
   }
   try {
     return fn();
   } finally {
-    try {
-      rmSync(lockPath, { force: true });
-    } catch {
-      // best effort
-    }
+    if (ownerWritten) releaseOwnedLock(lockPath, ownerPayload);
   }
 }
 

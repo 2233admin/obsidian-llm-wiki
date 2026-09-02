@@ -161,6 +161,11 @@ export function resolveCompilerPath(
 ): string {
   const configured = environment.LLMWIKI_COMPILER_PATH ?? environment.VAULT_MIND_COMPILER_PATH;
   if (configured?.trim()) return resolve(configured);
-  const candidates = [resolve(runtimeDirectory, "../compiler"), resolve(runtimeDirectory, "../../compiler")];
+  const candidates = [
+    resolve(runtimeDirectory, "../compiler"),
+    resolve(runtimeDirectory, "../../compiler"),
+    resolve(runtimeDirectory, "../../../compiler"),
+    resolve(runtimeDirectory, "compiler"),
+  ];
   return candidates.find((candidate) => existsSync(join(candidate, "kb_meta.py"))) ?? candidates[1]!;
 }
