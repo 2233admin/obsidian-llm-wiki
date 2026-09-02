@@ -137,6 +137,27 @@ test('receipt transitions reject regressions and terminal promoted updates', () 
     rmSync(vault, { recursive: true, force: true });
   }
 });
+test('receipt alias markers recover an interrupted provisional-to-canonical rename', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-alias-recovery-'));
+  try {
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    const provisional = receipt({ flowId: 'research-to-work/alpha/provisional' });
+    const canonical = receipt({
+      flowId: 'research-to-work/alpha/canonical',
+      inputFingerprint: 'sha256:canonical',
+      stage: 'awaiting_decision',
+    });
+    store.write(provisional);
+    store.prepareAlias?.(provisional.flowId, provisional.inputFingerprint, canonical.flowId, canonical.inputFingerprint);
+    store.write(canonical);
+    const recovered = store.recoverAlias?.(provisional.flowId, provisional.inputFingerprint);
+    assert.equal(recovered?.flowId, canonical.flowId);
+    assert.equal(store.read(provisional.flowId), undefined);
+    assert.equal(store.recoverAlias?.(provisional.flowId, provisional.inputFingerprint), undefined);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
 
 test('receipt store rejects unsafe identities and bounds persisted fields', () => {
   const vault = mkdtempSync(join(tmpdir(), 'research-to-work-bounds-'));
@@ -210,6 +231,14 @@ test('start input fingerprints and flow IDs are deterministic after bounded cano
   assert.equal(fingerprintResearchToWorkStartInput(first), fingerprintResearchToWorkStartInput(second));
   assert.equal(deriveResearchToWorkFlowId(first), deriveResearchToWorkFlowId(second));
   assert.match(deriveResearchToWorkFlowId(first), /^research-to-work\/alpha\/[a-f0-9]{24}$/u);
+  const entries = Array.from({ length: 65 }, (_, index) => [`key-${String(index).padStart(3, '0')}`, index] as const);
+  const manyFirst = { ...first, selection: Object.fromEntries(entries) };
+  const manyReversed = { ...second, selection: Object.fromEntries([...entries].reverse()) };
+  assert.equal(fingerprintResearchToWorkStartInput(manyFirst), fingerprintResearchToWorkStartInput(manyReversed));
+  assert.throws(
+    () => fingerprintResearchToWorkStartInput({ ...first, selection: { 'duplicate ': true, duplicate: false } }),
+    /duplicate normalized keys/u,
+  );
 });
 
 test('start input fingerprints require a real finite source revision', () => {
@@ -637,10 +666,25 @@ test('start rejects sensitive query selection before receipt or staged-input per
       throw new Error('operation should not run for rejected selection');
     });
     const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha'));
-    await assert.rejects(
-      () => coordinator.start({ ...startInput(), selection: { apiKey: 'super-secret-canary' } }),
-      /sensitive key/u,
-    );
+    const dangerousSelections = [
+      { apiKey: 'super-secret-canary' },
+      { accessKey: 'AKIA1234567890ABCD' },
+      { access_key: 'secret' },
+      { accessKeyId: 'secret' },
+      { awsSecretAccessKey: 'secret' },
+      { sessionToken: 'secret' },
+      { oauthToken: 'secret' },
+      { authorizationHeader: 'Bearer secret' },
+      { jwt: 'secret' },
+      { headers: { authorization: 'secret' } },
+      { mode: '-----BEGIN PRIVATE KEY-----' },
+    ];
+    for (const selection of dangerousSelections) {
+      await assert.rejects(
+        () => coordinator.start({ ...startInput(), selection }),
+        /sensitive (?:key|value)/u,
+      );
+    }
     assert.equal(existsSync(join(vault, '01-Projects')), false);
   } finally {
     rmSync(vault, { recursive: true, force: true });
@@ -656,12 +700,16 @@ test('start rejects malformed query citation entries instead of dropping them', 
       if (operation === 'source.ingest.plan') return { planId: 'plan-1', sourceVersion: 'rev-1', status: 'ready' };
       if (operation === 'source.ingest.run') return { run: { runId: 'run-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
       if (operation === 'source.ingest.verify') return { verified: true, run: { state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
-      if (operation === 'query.answer') return { citations: [{ path: '00-Inbox/Evidence/source-1.md#L1' }, { bogus: 'not-a-target' }] };
+      if (operation === 'query.answer') {
+        const citations: unknown[] = Array.from({ length: 16 }, (_, index) => ({ path: `00-Inbox/Evidence/source-1.md#L${index + 1}` }));
+        citations.push({ bogus: 'not-a-target' });
+        return { citations };
+      }
       throw new Error(`unexpected operation ${operation}`);
     });
     await assert.rejects(
       () => createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha')).start(startInput()),
-      /citation at index 1/u,
+      /citation at index 16/u,
     );
   } finally {
     rmSync(vault, { recursive: true, force: true });

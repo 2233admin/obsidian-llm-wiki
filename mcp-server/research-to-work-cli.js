@@ -8107,8 +8107,8 @@ var RECOVERABLE_STAGES = [
 var RECEIPT_ROOT = "01-Projects";
 var RECEIPT_NAMESPACE = "research-to-work";
 var SCHEMA_VERSION = "research-to-work/v1";
+var SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(?:api[-_]?key|access[-_]?key(?:id)?|access[-_]?token|refresh[-_]?token|auth(?:entication|orization)?[-_]?token|authorization[-_]?header|bearer[-_]?token|client[-_]?secret|aws[-_]?secret[-_]?access[-_]?key|session[-_]?token|oauth[-_]?token|secret(?:name|value)?|token(?:name|value)?|jwt|headers|password|passwd|authorization|cookie|credential|private[-_]?key)(?:$|[-_.])/iu;
 var PROJECT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
-var SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|auth(?:entication|orization)?[-_]?token|bearer[-_]?token|client[-_]?secret|secret(?:name|value)?|token(?:name|value)?|jwt|password|passwd|authorization|cookie|credential|private[-_]?key)(?:$|[-_.])/iu;
 var SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/u;
 var SAFE_FLOW_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 var PROMOTION_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
@@ -8170,15 +8170,60 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
     },
     remove(flowId, expectedInputFingerprint) {
       const path4 = receiptPath(vaultPath2, projectSlug5, flowId);
-      return withReceiptLock(path4, () => {
+      return withReceiptLock(`${path4}.flow`, () => {
         if (!existsSync(path4))
           return false;
         const current = parseReceipt(JSON.parse(readFileSync(path4, "utf8")), canonicalProjectId4);
-        if (current.inputFingerprint !== expectedInputFingerprint || current.stage !== "awaiting_decision")
+        if (current.inputFingerprint !== expectedInputFingerprint || current.stage !== "awaiting_decision" && !(current.stage === "failed" && current.failedStage === "awaiting_decision"))
           return false;
         rmSync(path4, { force: true });
         rmSync(`${path4}.failed.input.json`, { force: true });
         return true;
+      });
+    },
+    prepareAlias(flowId, expectedInputFingerprint, targetFlowId, targetInputFingerprint) {
+      const sourcePath = receiptPath(vaultPath2, projectSlug5, flowId);
+      const markerPath = `${sourcePath}.alias.json`;
+      withReceiptLock(`${sourcePath}.flow`, () => {
+        const current = existsSync(sourcePath) ? parseReceipt(JSON.parse(readFileSync(sourcePath, "utf8")), canonicalProjectId4) : void 0;
+        if (!current || current.inputFingerprint !== expectedInputFingerprint || current.stage !== "awaiting_decision") {
+          throw new Error("Research-to-Work provisional receipt changed; alias reconciliation is rejected");
+        }
+        atomicJson(markerPath, { flowId, expectedInputFingerprint, targetFlowId, targetInputFingerprint });
+      });
+    },
+    recoverAlias(flowId, expectedInputFingerprint) {
+      const sourcePath = receiptPath(vaultPath2, projectSlug5, flowId);
+      const markerPath = `${sourcePath}.alias.json`;
+      return withReceiptLock(`${sourcePath}.flow`, () => {
+        if (!existsSync(markerPath))
+          return void 0;
+        let marker;
+        try {
+          marker = JSON.parse(readFileSync(markerPath, "utf8"));
+        } catch {
+          throw new Error("Research-to-Work alias marker is malformed");
+        }
+        if (marker.flowId !== flowId || marker.expectedInputFingerprint !== expectedInputFingerprint || typeof marker.targetFlowId !== "string" || typeof marker.targetInputFingerprint !== "string") {
+          throw new Error("Research-to-Work alias marker identity is invalid");
+        }
+        const targetPath = receiptPath(vaultPath2, projectSlug5, marker.targetFlowId);
+        if (!existsSync(targetPath))
+          return void 0;
+        const target = parseReceipt(JSON.parse(readFileSync(targetPath, "utf8")), canonicalProjectId4);
+        if (target.inputFingerprint !== marker.targetInputFingerprint) {
+          throw new Error("Research-to-Work alias target changed; reconciliation is rejected");
+        }
+        if (existsSync(sourcePath)) {
+          const source = parseReceipt(JSON.parse(readFileSync(sourcePath, "utf8")), canonicalProjectId4);
+          if (source.inputFingerprint !== expectedInputFingerprint || source.stage !== "awaiting_decision" && !(source.stage === "failed" && source.failedStage === "awaiting_decision")) {
+            throw new Error("Research-to-Work provisional receipt changed; reconciliation is rejected");
+          }
+          rmSync(sourcePath, { force: true });
+          rmSync(`${sourcePath}.failed.input.json`, { force: true });
+        }
+        rmSync(markerPath, { force: true });
+        return target;
       });
     },
     writeStageInput(flowId, stage, value) {
@@ -8187,7 +8232,12 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
         throw new Error("Research-to-Work staged input exceeds its size limit");
       }
       const path4 = `${receiptPath(vaultPath2, projectSlug5, flowId)}.${stage}.input.json`;
-      withReceiptLock(path4, () => atomicJson(path4, value));
+      const sourcePath = receiptPath(vaultPath2, projectSlug5, flowId);
+      withReceiptLock(`${sourcePath}.flow`, () => {
+        if (existsSync(`${sourcePath}.alias.json`))
+          throw new Error("Research-to-Work alias reconciliation is in progress");
+        withReceiptLock(path4, () => atomicJson(path4, value));
+      });
       return relative(vaultPath2, path4).replaceAll("\\", "/");
     },
     readStageInput(flowId, stage) {
@@ -8202,7 +8252,9 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
       }
     },
     clearStageInput(flowId, stage) {
-      rmSync(`${receiptPath(vaultPath2, projectSlug5, flowId)}.${stage}.input.json`, { force: true });
+      const path4 = `${receiptPath(vaultPath2, projectSlug5, flowId)}.${stage}.input.json`;
+      const sourcePath = receiptPath(vaultPath2, projectSlug5, flowId);
+      withReceiptLock(`${sourcePath}.flow`, () => rmSync(path4, { force: true }));
     }
   };
 }
@@ -8288,14 +8340,21 @@ function boundedRecoveryValue(value, depth) {
     return value;
   if (typeof value === "string")
     return boundedText(value, "selection value", MAX_FIELD_LENGTH);
-  if (Array.isArray(value))
-    return value.slice(0, 32).map((item) => boundedRecoveryValue(item, depth + 1));
+  if (Array.isArray(value)) {
+    const items = value.map((item) => boundedRecoveryValue(item, depth + 1));
+    return items.slice(0, 32);
+  }
   if (!isRecord(value))
     throw new Error("Research-to-Work selection contains an unsupported value");
-  return Object.fromEntries(Object.entries(value).slice(0, 64).map(([key, item]) => [
+  const entries = Object.entries(value).map(([key, item]) => [
     boundedText(key, "selection key", 128),
     boundedRecoveryValue(item, depth + 1)
-  ]));
+  ]).sort(([left], [right]) => left.localeCompare(right));
+  for (let index = 1; index < entries.length; index += 1) {
+    if (entries[index - 1][0] === entries[index][0])
+      throw new Error("Research-to-Work selection contains duplicate normalized keys");
+  }
+  return Object.fromEntries(entries.slice(0, 64));
 }
 function assertSafeSelection(value, path4 = "selection") {
   if (Array.isArray(value)) {
@@ -8316,7 +8375,7 @@ function assertSafeSelection(value, path4 = "selection") {
   }
 }
 function containsSensitiveSelectionValue(value) {
-  return /(?:^|\s)bearer\s+\S+/iu.test(value) || /(?:^|[?&\s])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|client[-_]?secret|password|passwd|secret|authorization|cookie)=[^&\s]+/iu.test(value) || /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/u.test(value);
+  return /(?:^|\s)(?:bearer|basic)\s+\S+/iu.test(value) || /(?:^|[?&\s])(?:api[-_]?key|access[-_]?key(?:id)?|access[-_]?token|refresh[-_]?token|client[-_]?secret|aws[-_]?secret[-_]?access[-_]?key|session[-_]?token|oauth[-_]?token|password|passwd|secret|authorization|cookie)=[^&\s]+/iu.test(value) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/u.test(value) || /\b(?:AKIA[0-9A-Z]{16}|(?:sk|gh[pousr]|github_pat|npm|pypi)[-_][A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/u.test(value);
 }
 function canonicalSelectionJson(value) {
   if (Array.isArray(value))
@@ -8549,6 +8608,9 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
     const canonical2 = canonicalizeResearchToWorkStartInput(input);
     const provisionalFlowId = deriveResearchToWorkFlowId(canonical2);
     const startFingerprint = fingerprintResearchToWorkStartInput(canonical2);
+    const recoveredAlias = receiptStore.recoverAlias?.(provisionalFlowId, startFingerprint);
+    if (recoveredAlias)
+      return replay(recoveredAlias);
     const existing = receiptStore.read(provisionalFlowId);
     let recoveringStart = false;
     if (existing) {
@@ -8626,10 +8688,11 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
         query: canonical2.question,
         ...canonical2.selection ?? {}
       }));
-      const citations = citationPaths(query2.citations);
-      await validateQueryCitations(catalog, citations, evidencePath);
-      if (!hasEvidenceCitation(citations, evidencePath))
+      const rawCitations = citationPaths(query2.citations);
+      await validateQueryCitations(catalog, rawCitations, evidencePath);
+      if (!hasEvidenceCitation(rawCitations, evidencePath))
         throw new Error("Query must cite the local Evidence Note");
+      const citations = boundedCitationPaths(rawCitations, evidencePath);
       const currentInput = { ...canonical2, sourceId: sourceId2, sourceRevision: planRevision };
       const flowId = deriveResearchToWorkFlowId(currentInput);
       const prior = receiptStore.read(flowId);
@@ -8638,12 +8701,16 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
           receiptStore.remove?.(provisionalFlowId, startFingerprint);
         return replay(prior);
       }
+      const targetInputFingerprint = fingerprintResearchToWorkInput(currentInput);
+      if (recoveringStart && flowId !== provisionalFlowId) {
+        receiptStore.prepareAlias?.(provisionalFlowId, startFingerprint, flowId, targetInputFingerprint);
+      }
       const persisted = receiptStore.write({
         schemaVersion: SCHEMA_VERSION,
         flowId,
         projectId: projectId3,
         stage: "awaiting_decision",
-        inputFingerprint: fingerprintResearchToWorkInput(currentInput),
+        inputFingerprint: targetInputFingerprint,
         sourceId: sourceId2,
         sourceRevision: planRevision,
         sourcePath: relativePath(registered.path ?? registered.notePath, "source path"),
@@ -8749,13 +8816,14 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
       if (!current.question)
         throw new Error("Query basis is unavailable; re-run start before decision capture");
       const refreshed = asRecord(await invoke("query.answer", { query: current.question, ...current.querySelection ?? {} }));
-      const refreshedCitations = citationPaths(refreshed.citations);
+      const rawRefreshedCitations = citationPaths(refreshed.citations);
+      await validateQueryCitations(catalog, rawRefreshedCitations, current.evidencePath);
+      if (!hasEvidenceCitation(rawRefreshedCitations, current.evidencePath))
+        throw new Error("Current query no longer cites the local Evidence Note");
+      const refreshedCitations = boundedCitationPaths(rawRefreshedCitations, current.evidencePath);
       const expectedCitationBasis = current.citationBasisFingerprint ?? citationBasisFingerprint(current.citations);
       if (queryFingerprint(refreshed, current.question, refreshedCitations, current.querySelection) !== current.queryFingerprint || citationBasisFingerprint(refreshedCitations) !== expectedCitationBasis)
         throw new Error("Query evidence changed since research; decision capture is rejected");
-      await validateQueryCitations(catalog, refreshedCitations, current.evidencePath);
-      if (!hasEvidenceCitation(refreshedCitations, current.evidencePath))
-        throw new Error("Current query no longer cites the local Evidence Note");
       const stagingPath = receiptStore.writeStageInput?.(flowId, "awaiting_decision", stageDecisionInput(input, title, nextAction2));
       if (stagingPath) {
         receiptStore.update(flowId, "awaiting_decision", (item) => ({ ...item, decisionStagingPath: stagingPath, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }));
@@ -9106,7 +9174,8 @@ Provenance: ${refs3.join(", ")}`,
       diagnostics3.push("missing_query_basis");
     const queryRecord = records.query;
     if (current.question && isRecord(queryRecord)) {
-      const inspectedCitations = citationPaths(queryRecord.citations);
+      const rawInspectedCitations = citationPaths(queryRecord.citations);
+      const inspectedCitations = boundedCitationPaths(rawInspectedCitations, current.evidencePath);
       const inspectedFingerprint = explicitQueryFingerprint(queryRecord);
       const fallbackFingerprint = queryFingerprint(queryRecord, current.question, inspectedCitations, current.querySelection);
       if (inspectedFingerprint) {
@@ -9256,7 +9325,16 @@ function citationPaths(value) {
     if (!path4)
       throw new Error(`Research-to-Work query citation at index ${index} must contain a non-empty path`);
     return path4;
-  }).slice(0, MAX_CITATIONS);
+  });
+}
+function boundedCitationPaths(citations, evidencePath) {
+  const bounded2 = citations.slice(0, MAX_CITATIONS);
+  if (evidencePath && !hasEvidenceCitation(bounded2, evidencePath)) {
+    const evidenceCitation = citations.find((citation) => hasEvidenceCitation([citation], evidencePath));
+    if (evidenceCitation && bounded2.length > 0)
+      bounded2[bounded2.length - 1] = evidenceCitation;
+  }
+  return bounded2;
 }
 function evidencePathFromReceipts(sourceId2, value) {
   if (!Array.isArray(value))
