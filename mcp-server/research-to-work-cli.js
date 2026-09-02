@@ -8414,7 +8414,7 @@ function withReceiptLock(path4, fn) {
 }
 function canonicalizeResearchToWorkStartInput(input) {
   const projectId3 = normalizeProjectId(input.projectId);
-  const sourceId2 = boundedRequiredId(input.sourceId, "source ID");
+  const sourceId2 = boundedSourceId(input.sourceId, "source ID");
   const sourceRevision = canonicalSourceRevision(input.sourceRevision);
   const question = boundedText(input.question, "question", MAX_START_QUESTION_LENGTH);
   if (!question)
@@ -8556,7 +8556,7 @@ function normalizeReceipt(value, canonicalProjectId4, projectSlug5) {
     projectId: canonicalProjectId4,
     stage: value.stage,
     inputFingerprint: boundedRequiredString(value.inputFingerprint, "input fingerprint"),
-    sourceId: boundedRequiredId(value.sourceId, "source ID"),
+    sourceId: boundedSourceId(value.sourceId, "source ID"),
     citations: boundedList(value.citations, MAX_CITATIONS, "citations"),
     updatedAt: boundedRequiredString(value.updatedAt, "updatedAt")
   };
@@ -8649,6 +8649,28 @@ function boundedRequiredId(value, label) {
     throw new Error(`Research-to-Work ${label} must be a safe relative ID`);
   }
   return value.trim();
+}
+function boundedSourceId(value, label) {
+  if (typeof value !== "string")
+    throw new Error(`Research-to-Work ${label} must be a string`);
+  const normalized2 = value.trim();
+  if (/^https?:\/\//iu.test(normalized2)) {
+    let parsed;
+    try {
+      parsed = new URL(normalized2);
+    } catch {
+      throw new Error(`Research-to-Work ${label} must be a valid HTTP(S) URL`);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password) {
+      throw new Error(`Research-to-Work ${label} must be a credential-free HTTP(S) URL`);
+    }
+    const canonical2 = parsed.toString();
+    if (!canonical2 || canonical2.length > MAX_FIELD_LENGTH) {
+      throw new Error(`Research-to-Work ${label} exceeds its limit or is empty`);
+    }
+    return canonical2;
+  }
+  return boundedRequiredId(normalized2, label);
 }
 function boundedRequiredString(value, label) {
   if (typeof value !== "string")
@@ -9113,18 +9135,17 @@ Provenance: ${refs3.join(", ")}`,
         throw new Error("Original verification input is unavailable; provide verify summary and evidence again");
       const evidence = pending ? [...pending.evidence] : explicitEvidence(input.evidence);
       const summary = pending ? pending.summary : requiredInputText(input.summary, "verification summary");
-      const verificationFingerprint = fingerprintRecoveryValue({ summary, evidence });
+      const knowledge = boundedKnowledge(pending?.knowledge ?? (input.knowledge ? asRecord(input.knowledge) : {}));
+      const verificationFingerprint = fingerprintRecoveryValue({ summary, evidence, knowledge });
       if (!resumeMode && awaiting.verificationFingerprint && awaiting.verificationFingerprint !== verificationFingerprint) {
         throw new Error("Verification fingerprint is stale");
       }
-      let knowledge = pending?.knowledge ?? (input.knowledge ? asRecord(input.knowledge) : {});
       if (!resumeMode) {
         if (pendingVerifications.size >= 64) {
           const oldest = pendingVerifications.keys().next().value;
           if (typeof oldest === "string")
             pendingVerifications.delete(oldest);
         }
-        knowledge = boundedKnowledge(knowledge);
         pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge });
       }
       if (!resumeMode) {
@@ -21883,7 +21904,16 @@ function promoteProjectKnowledge(vaultPath2, store, ctx, params) {
   const slug2 = promotionSlug(params.slug);
   return withPromotionLock(vaultPath2, project.slug, slug2, () => promoteProjectKnowledgeLocked(vaultPath2, store, ctx, params));
 }
-function promoteProjectKnowledgeLocked(vaultPath2, store, _ctx, params) {
+function promoteProjectKnowledgeLocked(vaultPath2, store, ctx, params) {
+  const project = resolveProjectContext(vaultPath2, params.project, "memory.project.knowledge.promote", {
+    recordCompatibility: false
+  });
+  const actor2 = safeSegment2(ctx.config.collaboration?.actor ?? process.env.VAULT_MIND_ACTOR ?? "agent", "actor");
+  const recordId = safeSegment2(params.recordId, "recordId");
+  const recordPath = `10-Projects/${project.slug}/agents/${actor2}/${RESEARCH_RECORDS_DIR}/${recordId}.json`;
+  return withResearchRecordLock(vaultPath2, recordPath, () => promoteProjectKnowledgeLockedBody(vaultPath2, store, ctx, params));
+}
+function promoteProjectKnowledgeLockedBody(vaultPath2, store, _ctx, params) {
   if (params.apply !== true)
     throw badRequest("apply=true is required for project knowledge promotion");
   const project = resolveProjectContext(vaultPath2, params.project, "memory.project.knowledge.promote", {
@@ -21897,12 +21927,16 @@ function promoteProjectKnowledgeLocked(vaultPath2, store, _ctx, params) {
   const title = promotionTitle(params.title);
   const slug2 = promotionSlug(params.slug);
   const citations = promotionCitations(params.citations);
-  const found = findResearchRecord(vaultPath2, store, project.slug, project.projectId, recordId);
-  if (!found)
+  const firstFound = findResearchRecord(vaultPath2, store, project.slug, project.projectId, recordId);
+  if (!firstFound)
     throw notFound(`Research record not found: ${recordId}`);
-  const current = found.record;
-  if (current.contentHash !== expectedContentHash)
+  if (firstFound.record.contentHash !== expectedContentHash)
     throw conflict("Research draft content hash is stale");
+  const found = findResearchRecord(vaultPath2, store, project.slug, project.projectId, recordId);
+  if (!found || found.path !== firstFound.path || found.record.contentHash !== expectedContentHash) {
+    throw conflict("Research draft content hash is stale");
+  }
+  const current = found.record;
   const path4 = `10-Projects/${project.slug}/${KNOWLEDGE_DIR}/${slug2}.md`;
   const fingerprint4 = sha2562(canonicalJson3({
     projectId: project.projectId,
@@ -21960,7 +21994,7 @@ function promoteProjectKnowledgeLocked(vaultPath2, store, _ctx, params) {
       ...current,
       reviewStatus: "promoted",
       promotionReceipt: recovered
-    });
+    }, { lock: false });
     return promotionResult(recovered, true);
   }
   try {
@@ -21969,7 +22003,7 @@ function promoteProjectKnowledgeLocked(vaultPath2, store, _ctx, params) {
       ...current,
       reviewStatus: "promoted",
       promotionReceipt: receipt2
-    });
+    }, { lock: false });
   } catch (error2) {
     restoreText(vaultPath2, store, path4, previousKnowledge);
     restoreText(vaultPath2, store, found.path, previousDraft);
@@ -22263,16 +22297,18 @@ function saveResearchRecord(vaultPath2, store, ctx, params) {
     reviewStatus: params.reviewStatus === "reviewed" || params.reviewStatus === "promoted" ? params.reviewStatus : "draft"
   };
   const relativePath3 = `10-Projects/${project.slug}/agents/${actor2}/${RESEARCH_RECORDS_DIR}/${recordId}.json`;
-  const previous = readJson(vaultPath2, relativePath3);
-  const contentHash = sha2562(canonicalJson3(base));
-  const idempotent = previous?.contentHash === contentHash && previous.projectId === project.projectId;
-  const record13 = {
-    ...base,
-    contentHash,
-    revision: idempotent ? previous.revision : (previous?.revision ?? 0) + 1
-  };
-  writeJson(vaultPath2, store, relativePath3, record13);
-  return { record: record13, path: relativePath3, idempotent };
+  return withResearchRecordLock(vaultPath2, relativePath3, () => {
+    const previous = readJson(vaultPath2, relativePath3);
+    const contentHash = sha2562(canonicalJson3(base));
+    const idempotent = previous?.contentHash === contentHash && previous.projectId === project.projectId;
+    const record13 = {
+      ...base,
+      contentHash,
+      revision: idempotent ? previous.revision : (previous?.revision ?? 0) + 1
+    };
+    writeJson(vaultPath2, store, relativePath3, record13, { lock: false });
+    return { record: record13, path: relativePath3, idempotent };
+  });
 }
 function createDurableProjectMemorySource(vaultPath2) {
   return {
@@ -22328,11 +22364,11 @@ function readJson(vaultPath2, relativePath3) {
     return void 0;
   }
 }
-function writeJson(vaultPath2, store, relativePath3, value) {
+function writeJson(vaultPath2, store, relativePath3, value, options = {}) {
   const content = `${JSON.stringify(value, null, 2)}
 `;
   if (store) {
-    store.writeText(relativePath3, content);
+    store.writeText(relativePath3, content, options);
     return;
   }
   const fullPath2 = safeFallbackWritePath(vaultPath2, relativePath3);
@@ -22390,7 +22426,12 @@ function isRecord4(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 function withPromotionLock(vaultPath2, projectSlug5, slug2, fn) {
-  const lockPath = resolve11(vaultPath2, "10-Projects", projectSlug5, ".research-to-work-promotion", `${slug2}.lock`);
+  return withFileLock2(resolve11(vaultPath2, "10-Projects", projectSlug5, ".research-to-work-promotion", `${slug2}.lock`), fn);
+}
+function withResearchRecordLock(vaultPath2, relativePath3, fn) {
+  return withFileLock2(`${resolve11(vaultPath2, ...relativePath3.split("/"))}.lock`, fn);
+}
+function withFileLock2(lockPath, fn) {
   mkdirSync12(dirname12(lockPath), { recursive: true });
   const owner = `${process.pid}:${randomUUID7()}`;
   const started = Date.now();
@@ -40354,7 +40395,7 @@ function registerSource(ctx, vaultPath2, params, store) {
   if (store)
     store.withLock(REGISTRY_REL_PATH, persist);
   else
-    withFileLock2(registryPath, persist);
+    withFileLock3(registryPath, persist);
   if (!saved)
     throw conflict("source.register failed to persist registry record");
   return { ...saved, ok: true, path: saved.notePath, registryPath: REGISTRY_REL_PATH };
@@ -40662,7 +40703,7 @@ function sourceNoteMarkdown(source) {
     ""
   ].join("\n");
 }
-function withFileLock2(fullPath2, fn) {
+function withFileLock3(fullPath2, fn) {
   mkdirSync20(dirname23(fullPath2), { recursive: true });
   const lockPath = `${fullPath2}.lock`;
   const acquire = () => writeFileSync17(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }), {
@@ -40687,7 +40728,7 @@ function withFileLock2(fullPath2, fn) {
   }
 }
 function writeTextLocked(fullPath2, content) {
-  withFileLock2(fullPath2, () => {
+  withFileLock3(fullPath2, () => {
     mkdirSync20(dirname23(fullPath2), { recursive: true });
     writeFileSync17(fullPath2, content, "utf-8");
   });
@@ -41612,7 +41653,7 @@ import { existsSync as existsSync32, mkdirSync as mkdirSync21, readdirSync as re
 import { basename as basename10, dirname as dirname24, join as join34, resolve as resolve15, sep as sep3 } from "node:path";
 var DEFAULT_ACTOR2 = "agent";
 var LOCK_TTL_MS4 = 6e4;
-function withFileLock3(fullPath2, fn) {
+function withFileLock4(fullPath2, fn) {
   const lockPath = `${fullPath2}.lock`;
   const acquire = () => writeFileSync18(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }), {
     encoding: "utf-8",
@@ -41882,7 +41923,7 @@ function makeConversationOps(vaultPath2) {
           mkdirSync21(dirname24(fullPath2), { recursive: true });
           const key = typeof params.idempotencyKey === "string" ? params.idempotencyKey.trim() : "";
           if (!(key && existsSync32(fullPath2) && readFileSync29(fullPath2, "utf8").includes(`operation-fingerprint: "${key}"`))) {
-            withFileLock3(fullPath2, () => writeFileSync18(fullPath2, content, { encoding: "utf-8", flag: "wx" }));
+            withFileLock4(fullPath2, () => writeFileSync18(fullPath2, content, { encoding: "utf-8", flag: "wx" }));
           }
         }
         return {
@@ -63955,7 +63996,7 @@ function receiptRelativePath(target, token) {
   const digest8 = transitionTokenDigest(token).slice("sha256:".length);
   return `01-Projects/${target.slug}/maps/.llmwiki/receipts/${digest8}.json`;
 }
-function withFileLock4(fullPath2, fn) {
+function withFileLock5(fullPath2, fn) {
   mkdirSync23(dirname26(fullPath2), { recursive: true });
   const lockPath = `${fullPath2}.lock`;
   const acquire = () => writeFileSync20(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }), { encoding: "utf8", flag: "wx" });
@@ -64066,14 +64107,14 @@ function applyVisualMap(ctx, target, value) {
   }
   const receiptPath2 = receiptRelativePath(target, request.transitionToken);
   const receiptFullPath = safeFuturePath(ctx.config.vault_path, receiptPath2);
-  return withFileLock4(receiptFullPath, () => {
+  return withFileLock5(receiptFullPath, () => {
     const existingReceipt = parseReceipt2(receiptFullPath);
     if (existingReceipt) {
       if (!sameReceiptIntent(existingReceipt, target, request)) {
         throw conflict("transitionToken was already used by another visual apply request");
       }
       if (existingReceipt.status === "pending") {
-        const recoveredSourceSha256 = withFileLock4(target.fullPath, () => {
+        const recoveredSourceSha256 = withFileLock5(target.fullPath, () => {
           const current = currentSource(target);
           const currentSha256 = sha256Text(current ?? "");
           if (currentSha256 === existingReceipt.sourceAfterSha256) {
@@ -64119,7 +64160,7 @@ function applyVisualMap(ctx, target, value) {
         receiptPath: receiptPath2
       };
     }
-    const sourceAfterSha256 = withFileLock4(target.fullPath, () => {
+    const sourceAfterSha256 = withFileLock5(target.fullPath, () => {
       const current = currentSource(target);
       const next = current === void 0 ? nextCreatedSourceForPlan(request.plan) : nextSourceForPlan(current, request.plan);
       const pending = {

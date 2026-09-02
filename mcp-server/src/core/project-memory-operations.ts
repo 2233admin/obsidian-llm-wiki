@@ -317,6 +317,21 @@ function promoteProjectKnowledge(
 function promoteProjectKnowledgeLocked(
   vaultPath: string,
   store: VaultStore | undefined,
+  ctx: OperationContext,
+  params: Record<string, unknown>,
+): Record<string, unknown> {
+  const project = resolveProjectContext(vaultPath, params.project as string, 'memory.project.knowledge.promote', {
+    recordCompatibility: false,
+  });
+  const actor = safeSegment(ctx.config.collaboration?.actor ?? process.env.VAULT_MIND_ACTOR ?? 'agent', 'actor');
+  const recordId = safeSegment(params.recordId, 'recordId');
+  const recordPath = `10-Projects/${project.slug}/agents/${actor}/${RESEARCH_RECORDS_DIR}/${recordId}.json`;
+  return withResearchRecordLock(vaultPath, recordPath, () => promoteProjectKnowledgeLockedBody(vaultPath, store, ctx, params));
+}
+
+function promoteProjectKnowledgeLockedBody(
+  vaultPath: string,
+  store: VaultStore | undefined,
   _ctx: OperationContext,
   params: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -332,10 +347,14 @@ function promoteProjectKnowledgeLocked(
   const title = promotionTitle(params.title);
   const slug = promotionSlug(params.slug);
   const citations = promotionCitations(params.citations);
+  const firstFound = findResearchRecord(vaultPath, store, project.slug, project.projectId, recordId);
+  if (!firstFound) throw notFound(`Research record not found: ${recordId}`);
+  if (firstFound.record.contentHash !== expectedContentHash) throw conflict('Research draft content hash is stale');
   const found = findResearchRecord(vaultPath, store, project.slug, project.projectId, recordId);
-  if (!found) throw notFound(`Research record not found: ${recordId}`);
+  if (!found || found.path !== firstFound.path || found.record.contentHash !== expectedContentHash) {
+    throw conflict('Research draft content hash is stale');
+  }
   const current = found.record;
-  if (current.contentHash !== expectedContentHash) throw conflict('Research draft content hash is stale');
   const path = `10-Projects/${project.slug}/${KNOWLEDGE_DIR}/${slug}.md`;
   const fingerprint = sha256(canonicalJson({
     projectId: project.projectId,
@@ -393,7 +412,7 @@ function promoteProjectKnowledgeLocked(
       ...current,
       reviewStatus: 'promoted',
       promotionReceipt: recovered,
-    });
+    }, { lock: false });
     return promotionResult(recovered, true);
   }
 
@@ -403,7 +422,7 @@ function promoteProjectKnowledgeLocked(
       ...current,
       reviewStatus: 'promoted',
       promotionReceipt: receipt,
-    });
+    }, { lock: false });
   } catch (error) {
     restoreText(vaultPath, store, path, previousKnowledge);
     restoreText(vaultPath, store, found.path, previousDraft);
@@ -762,16 +781,18 @@ function saveResearchRecord(
     reviewStatus: params.reviewStatus === 'reviewed' || params.reviewStatus === 'promoted' ? params.reviewStatus : 'draft',
   } satisfies ResearchRecord;
   const relativePath = `10-Projects/${project.slug}/agents/${actor}/${RESEARCH_RECORDS_DIR}/${recordId}.json`;
-  const previous = readJson<PersistedResearchRecord>(vaultPath, relativePath);
-  const contentHash = sha256(canonicalJson(base));
-  const idempotent = previous?.contentHash === contentHash && previous.projectId === project.projectId;
-  const record: PersistedResearchRecord = {
-    ...base,
-    contentHash,
-    revision: idempotent ? previous.revision : (previous?.revision ?? 0) + 1,
-  };
-  writeJson(vaultPath, store, relativePath, record);
-  return { record, path: relativePath, idempotent };
+  return withResearchRecordLock(vaultPath, relativePath, () => {
+    const previous = readJson<PersistedResearchRecord>(vaultPath, relativePath);
+    const contentHash = sha256(canonicalJson(base));
+    const idempotent = previous?.contentHash === contentHash && previous.projectId === project.projectId;
+    const record: PersistedResearchRecord = {
+      ...base,
+      contentHash,
+      revision: idempotent ? previous.revision : (previous?.revision ?? 0) + 1,
+    };
+    writeJson(vaultPath, store, relativePath, record, { lock: false });
+    return { record, path: relativePath, idempotent };
+  });
 }
 
 export function createDurableProjectMemorySource(vaultPath: string): ProjectMemorySource {
@@ -879,10 +900,16 @@ function readJson<T>(vaultPath: string, relativePath: string): T | undefined {
   }
 }
 
-function writeJson(vaultPath: string, store: VaultStore | undefined, relativePath: string, value: unknown): void {
+function writeJson(
+  vaultPath: string,
+  store: VaultStore | undefined,
+  relativePath: string,
+  value: unknown,
+  options: { lock?: boolean } = {},
+): void {
   const content = `${JSON.stringify(value, null, 2)}\n`;
   if (store) {
-    store.writeText(relativePath, content);
+    store.writeText(relativePath, content, options);
     return;
   }
   const fullPath = safeFallbackWritePath(vaultPath, relativePath);
@@ -947,7 +974,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 function withPromotionLock<T>(vaultPath: string, projectSlug: string, slug: string, fn: () => T): T {
-  const lockPath = resolve(vaultPath, '10-Projects', projectSlug, '.research-to-work-promotion', `${slug}.lock`);
+  return withFileLock(
+    resolve(vaultPath, '10-Projects', projectSlug, '.research-to-work-promotion', `${slug}.lock`),
+    fn,
+  );
+}
+
+function withResearchRecordLock<T>(vaultPath: string, relativePath: string, fn: () => T): T {
+  return withFileLock(`${resolve(vaultPath, ...relativePath.split('/'))}.lock`, fn);
+}
+
+function withFileLock<T>(lockPath: string, fn: () => T): T {
   mkdirSync(dirname(lockPath), { recursive: true });
   const owner = `${process.pid}:${randomUUID()}`;
   const started = Date.now();

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  canonicalizeResearchToWorkStartInput,
   createResearchToWorkCoordinator,
   createResearchToWorkReceiptStore,
   deriveResearchToWorkFlowId,
@@ -382,6 +383,18 @@ test('start input fingerprints and flow IDs are deterministic after bounded cano
   assert.throws(
     () => fingerprintResearchToWorkStartInput({ ...first, selection: { 'duplicate ': true, duplicate: false } }),
     /duplicate normalized keys/u,
+  );
+  const urlInput = {
+    ...first,
+    sourceId: ' HTTPS://Example.com/article ',
+  };
+  assert.equal(
+    canonicalizeResearchToWorkStartInput(urlInput).sourceId,
+    'https://example.com/article',
+  );
+  assert.throws(
+    () => canonicalizeResearchToWorkStartInput({ ...first, sourceId: 'https://user:password@example.com/article' }),
+    /credential-free/u,
   );
 });
 

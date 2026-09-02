@@ -488,7 +488,7 @@ export function canonicalizeResearchToWorkStartInput(
   input: ResearchToWorkStartInput,
 ): ResearchToWorkStartInput {
   const projectId = normalizeProjectId(input.projectId);
-  const sourceId = boundedRequiredId(input.sourceId, 'source ID');
+  const sourceId = boundedSourceId(input.sourceId, 'source ID');
   const sourceRevision = canonicalSourceRevision(input.sourceRevision);
   const question = boundedText(input.question, 'question', MAX_START_QUESTION_LENGTH);
   if (!question) throw new Error('Research-to-Work question must not be empty');
@@ -630,7 +630,7 @@ function normalizeReceipt(
     projectId: canonicalProjectId,
     stage: value.stage,
     inputFingerprint: boundedRequiredString(value.inputFingerprint, 'input fingerprint'),
-    sourceId: boundedRequiredId(value.sourceId, 'source ID'),
+    sourceId: boundedSourceId(value.sourceId, 'source ID'),
     citations: boundedList(value.citations, MAX_CITATIONS, 'citations'),
     updatedAt: boundedRequiredString(value.updatedAt, 'updatedAt'),
   };
@@ -716,6 +716,27 @@ function boundedRequiredId(value: unknown, label: string): string {
     throw new Error(`Research-to-Work ${label} must be a safe relative ID`);
   }
   return value.trim();
+}
+function boundedSourceId(value: unknown, label: string): string {
+  if (typeof value !== 'string') throw new Error(`Research-to-Work ${label} must be a string`);
+  const normalized = value.trim();
+  if (/^https?:\/\//iu.test(normalized)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(normalized);
+    } catch {
+      throw new Error(`Research-to-Work ${label} must be a valid HTTP(S) URL`);
+    }
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+      throw new Error(`Research-to-Work ${label} must be a credential-free HTTP(S) URL`);
+    }
+    const canonical = parsed.toString();
+    if (!canonical || canonical.length > MAX_FIELD_LENGTH) {
+      throw new Error(`Research-to-Work ${label} exceeds its limit or is empty`);
+    }
+    return canonical;
+  }
+  return boundedRequiredId(normalized, label);
 }
 
 function boundedRequiredString(value: unknown, label: string): string {
@@ -1199,17 +1220,16 @@ export function createResearchToWorkCoordinator(
       if (resumeMode && !pending) throw new Error('Original verification input is unavailable; provide verify summary and evidence again');
       const evidence = pending ? [...pending.evidence] : explicitEvidence(input.evidence);
       const summary = pending ? pending.summary : requiredInputText(input.summary, 'verification summary');
-      const verificationFingerprint = fingerprintRecoveryValue({ summary, evidence });
+      const knowledge = boundedKnowledge(pending?.knowledge ?? (input.knowledge ? asRecord(input.knowledge) : {}));
+      const verificationFingerprint = fingerprintRecoveryValue({ summary, evidence, knowledge });
       if (!resumeMode && awaiting.verificationFingerprint && awaiting.verificationFingerprint !== verificationFingerprint) {
         throw new Error('Verification fingerprint is stale');
       }
-      let knowledge = pending?.knowledge ?? (input.knowledge ? asRecord(input.knowledge) : {});
       if (!resumeMode) {
         if (pendingVerifications.size >= 64) {
           const oldest = pendingVerifications.keys().next().value;
           if (typeof oldest === 'string') pendingVerifications.delete(oldest);
         }
-        knowledge = boundedKnowledge(knowledge);
         pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge });
       }
       if (!resumeMode) {

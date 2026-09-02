@@ -107,6 +107,23 @@ test('promotion rejects agent reviewers, stale hashes, missing apply, invalid ci
     rmSync(vault, { recursive: true, force: true });
   }
 });
+test('promotion rechecks the draft hash after acquiring the shared draft lock', async () => {
+  const vault = fixture();
+  try {
+    const { recordId, contentHash } = await saveDraft(vault);
+    const raceStore = new MutatingDraftReadStore(vault);
+    const operation = makeProjectMemoryOps(vault, { store: raceStore }).find((item) => item.name === 'memory.project.knowledge.promote')!;
+    await assert.rejects(
+      () => operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash }),
+      /draft content hash is stale/u,
+    );
+    assert.equal(existsSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md')), false);
+    const mutated = JSON.parse(readFileSync(join(vault, '10-Projects', 'alpha', 'agents', 'agent', 'research', 'records', 'draft-1.json'), 'utf8')) as { contentHash: string };
+    assert.equal(mutated.contentHash, 'sha256:concurrent');
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
 
 test('a destination/draft write failure rolls back both mutations and retains only bounded safe receipt data', async () => {
   const vault = fixture();
@@ -274,5 +291,19 @@ class FailDraftStore extends FileVaultStore {
     this.writes.push(path);
     if (path.endsWith('/research/records/draft-1.json')) throw new Error('simulated draft write failure');
     super.writeText(path, content, options);
+  }
+}
+class MutatingDraftReadStore extends FileVaultStore {
+  private mutated = false;
+
+  override readText(path: string): string | null {
+    const content = super.readText(path);
+    if (!this.mutated && content !== null && path.endsWith('/research/records/draft-1.json')) {
+      this.mutated = true;
+      const draft = JSON.parse(content) as Record<string, unknown>;
+      draft.contentHash = 'sha256:concurrent';
+      writeFileSync(this.resolvePath(path), `${JSON.stringify(draft, null, 2)}\n`, 'utf8');
+    }
+    return content;
   }
 }
