@@ -8108,7 +8108,7 @@ var RECEIPT_ROOT = "01-Projects";
 var RECEIPT_NAMESPACE = "research-to-work";
 var SCHEMA_VERSION = "research-to-work/v1";
 var PROJECT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
-var SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(api[-_]?key|access[-_]?token|refresh[-_]?token|client[-_]?secret|password|passwd|secret|authorization|cookie|credential|private[-_]?key)(?:$|[-_.])/iu;
+var SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|auth(?:entication|orization)?[-_]?token|bearer[-_]?token|client[-_]?secret|secret(?:name|value)?|token(?:name|value)?|jwt|password|passwd|authorization|cookie|credential|private[-_]?key)(?:$|[-_.])/iu;
 var SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/u;
 var SAFE_FLOW_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 var PROMOTION_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
@@ -8166,6 +8166,19 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
         assertStageTransition(current.stage, bounded2.stage);
         atomicJson(path4, bounded2);
         return bounded2;
+      });
+    },
+    remove(flowId, expectedInputFingerprint) {
+      const path4 = receiptPath(vaultPath2, projectSlug5, flowId);
+      return withReceiptLock(path4, () => {
+        if (!existsSync(path4))
+          return false;
+        const current = parseReceipt(JSON.parse(readFileSync(path4, "utf8")), canonicalProjectId4);
+        if (current.inputFingerprint !== expectedInputFingerprint || current.stage !== "awaiting_decision")
+          return false;
+        rmSync(path4, { force: true });
+        rmSync(`${path4}.failed.input.json`, { force: true });
+        return true;
       });
     },
     writeStageInput(flowId, stage, value) {
@@ -8305,6 +8318,14 @@ function assertSafeSelection(value, path4 = "selection") {
 function containsSensitiveSelectionValue(value) {
   return /(?:^|\s)bearer\s+\S+/iu.test(value) || /(?:^|[?&\s])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|client[-_]?secret|password|passwd|secret|authorization|cookie)=[^&\s]+/iu.test(value) || /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/u.test(value);
 }
+function canonicalSelectionJson(value) {
+  if (Array.isArray(value))
+    return `[${value.map(canonicalSelectionJson).join(",")}]`;
+  if (isRecord(value)) {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalSelectionJson(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
 function fingerprintResearchToWorkStartInput(input) {
   const canonical2 = canonicalizeResearchToWorkStartInput(input);
   return sha256(JSON.stringify({
@@ -8312,7 +8333,7 @@ function fingerprintResearchToWorkStartInput(input) {
     sourceId: canonical2.sourceId,
     sourceRevision: canonical2.sourceRevision,
     question: canonical2.question,
-    selection: canonical2.selection ?? {}
+    selection: canonicalSelectionJson(canonical2.selection ?? {})
   }));
 }
 function canonicalSourceRevision(value) {
@@ -8566,9 +8587,13 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
         const knownSourceId = textId(knownSource.id ?? knownSource.sourceId, "source ID");
         const planned2 = asRecord(await invoke("source.ingest.plan", { id: knownSourceId, ...canonical2.selection ?? {} }));
         const planRevision2 = canonicalSourceRevision(planned2.sourceVersion ?? planned2.sourceRevision ?? canonical2.sourceRevision);
-        const prior2 = receiptStore.read(deriveResearchToWorkFlowId({ ...canonical2, sourceId: knownSourceId, sourceRevision: planRevision2 }));
-        if (prior2 && !(recoveringStart && prior2.flowId === provisionalFlowId))
+        const canonicalFlowId = deriveResearchToWorkFlowId({ ...canonical2, sourceId: knownSourceId, sourceRevision: planRevision2 });
+        const prior2 = receiptStore.read(canonicalFlowId);
+        if (prior2 && !(recoveringStart && prior2.flowId === provisionalFlowId)) {
+          if (recoveringStart && canonicalFlowId !== provisionalFlowId)
+            receiptStore.remove?.(provisionalFlowId, startFingerprint);
           return replay(prior2);
+        }
       }
       resolved = asRecord(await invoke("project.context.resolve", { project: canonical2.projectId }));
       const projectId3 = canonicalProjectId(resolved, canonical2.projectId);
@@ -8608,8 +8633,11 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
       const currentInput = { ...canonical2, sourceId: sourceId2, sourceRevision: planRevision };
       const flowId = deriveResearchToWorkFlowId(currentInput);
       const prior = receiptStore.read(flowId);
-      if (prior && !(recoveringStart && prior.flowId === provisionalFlowId))
+      if (prior && !(recoveringStart && prior.flowId === provisionalFlowId)) {
+        if (recoveringStart && flowId !== provisionalFlowId)
+          receiptStore.remove?.(provisionalFlowId, startFingerprint);
         return replay(prior);
+      }
       const persisted = receiptStore.write({
         schemaVersion: SCHEMA_VERSION,
         flowId,
@@ -8630,6 +8658,8 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
         nextAction: "Capture an explicit decision with decide.",
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       });
+      if (flowId !== provisionalFlowId)
+        receiptStore.remove?.(provisionalFlowId, startFingerprint);
       receiptStore.clearStageInput?.(provisionalFlowId, "failed");
       return result(persisted, {
         projectId: projectId3,
@@ -9217,15 +9247,16 @@ function boundedKnowledge(value) {
   return bounded2;
 }
 function citationPaths(value) {
-  if (!Array.isArray(value))
+  if (value === void 0)
     return [];
-  return value.map((item) => {
-    if (typeof item === "string")
-      return item.trim();
-    if (item && typeof item === "object" && !Array.isArray(item) && typeof item.path === "string")
-      return item.path.trim();
-    return "";
-  }).filter(Boolean).slice(0, MAX_CITATIONS);
+  if (!Array.isArray(value))
+    throw new Error("Research-to-Work query citations must be an array");
+  return value.map((item, index) => {
+    const path4 = typeof item === "string" ? item.trim() : item && typeof item === "object" && !Array.isArray(item) && typeof item.path === "string" ? item.path.trim() : "";
+    if (!path4)
+      throw new Error(`Research-to-Work query citation at index ${index} must contain a non-empty path`);
+    return path4;
+  }).slice(0, MAX_CITATIONS);
 }
 function evidencePathFromReceipts(sourceId2, value) {
   if (!Array.isArray(value))
@@ -9298,7 +9329,7 @@ function stageDecisionInput(input, title, nextAction2) {
 }
 function queryFingerprint(query2, question, citations, selection = {}) {
   const explicit = explicitQueryFingerprint(query2);
-  return explicit ?? sha256(JSON.stringify({ question, selection, citations: citationBasis(citations) }));
+  return explicit ?? sha256(JSON.stringify({ question, selection: canonicalSelectionJson(selection), citations: citationBasis(citations) }));
 }
 function fingerprintResearchToWorkInput(input) {
   return fingerprintResearchToWorkStartInput(input);
@@ -21637,8 +21668,8 @@ function promoteProjectKnowledge(vaultPath2, store, ctx, params) {
   const project = resolveProjectContext(vaultPath2, params.project, "memory.project.knowledge.promote", { recordCompatibility: false });
   if (params.project !== project.projectId)
     throw badRequest("project must be the canonical project/<slug> ID");
-  const recordId = safeSegment2(params.recordId, "recordId");
-  return withPromotionLock(vaultPath2, project.slug, recordId, () => promoteProjectKnowledgeLocked(vaultPath2, store, ctx, params));
+  const slug2 = promotionSlug(params.slug);
+  return withPromotionLock(vaultPath2, project.slug, slug2, () => promoteProjectKnowledgeLocked(vaultPath2, store, ctx, params));
 }
 function promoteProjectKnowledgeLocked(vaultPath2, store, _ctx, params) {
   if (params.apply !== true)
@@ -22146,8 +22177,8 @@ function canonicalJson3(value) {
 function isRecord4(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
-function withPromotionLock(vaultPath2, projectSlug5, recordId, fn) {
-  const lockPath = resolve11(vaultPath2, "10-Projects", projectSlug5, ".research-to-work-promotion", `${recordId}.lock`);
+function withPromotionLock(vaultPath2, projectSlug5, slug2, fn) {
+  const lockPath = resolve11(vaultPath2, "10-Projects", projectSlug5, ".research-to-work-promotion", `${slug2}.lock`);
   mkdirSync12(dirname12(lockPath), { recursive: true });
   const owner = `${process.pid}:${randomUUID7()}`;
   const started = Date.now();

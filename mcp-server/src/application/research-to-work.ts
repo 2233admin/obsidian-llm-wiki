@@ -144,6 +144,7 @@ export interface ResearchToWorkFlowReceiptStore extends ResearchToWorkStageInput
     expectedStage: ResearchToWorkStage,
     updater: (current: ResearchToWorkFlowReceipt) => ResearchToWorkFlowReceipt,
   ): ResearchToWorkFlowReceipt;
+  remove?: (flowId: string, expectedInputFingerprint: string) => boolean;
 }
 
 export const NEXT_STAGE: Record<ResearchToWorkStage, ResearchToWorkStage[]> = {
@@ -165,7 +166,7 @@ const RECEIPT_ROOT = '01-Projects';
 const RECEIPT_NAMESPACE = 'research-to-work';
 const SCHEMA_VERSION = 'research-to-work/v1' as const;
 const PROJECT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
-const SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(api[-_]?key|access[-_]?token|refresh[-_]?token|client[-_]?secret|password|passwd|secret|authorization|cookie|credential|private[-_]?key)(?:$|[-_.])/iu;
+const SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|auth(?:entication|orization)?[-_]?token|bearer[-_]?token|client[-_]?secret|secret(?:name|value)?|token(?:name|value)?|jwt|password|passwd|authorization|cookie|credential|private[-_]?key)(?:$|[-_.])/iu;
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/u;
 const SAFE_FLOW_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const PROMOTION_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
@@ -233,6 +234,17 @@ export function createResearchToWorkReceiptStore(
         assertStageTransition(current.stage, bounded.stage);
         atomicJson(path, bounded);
         return bounded;
+      });
+    },
+    remove(flowId, expectedInputFingerprint) {
+      const path = receiptPath(vaultPath, projectSlug, flowId);
+      return withReceiptLock(path, () => {
+        if (!existsSync(path)) return false;
+        const current = parseReceipt(JSON.parse(readFileSync(path, 'utf8')) as unknown, canonicalProjectId);
+        if (current.inputFingerprint !== expectedInputFingerprint || current.stage !== 'awaiting_decision') return false;
+        rmSync(path, { force: true });
+        rmSync(`${path}.failed.input.json`, { force: true });
+        return true;
       });
     },
 
@@ -371,6 +383,13 @@ function containsSensitiveSelectionValue(value: string): boolean {
     || /(?:^|[?&\s])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|client[-_]?secret|password|passwd|secret|authorization|cookie)=[^&\s]+/iu.test(value)
     || /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|AIza[0-9A-Za-z_-]{20,})\b/u.test(value);
 }
+function canonicalSelectionJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalSelectionJson).join(',')}]`;
+  if (isRecord(value)) {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalSelectionJson(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
 export function fingerprintResearchToWorkStartInput(
   input: ResearchToWorkStartInput,
 ): string {
@@ -380,7 +399,7 @@ export function fingerprintResearchToWorkStartInput(
     sourceId: canonical.sourceId,
     sourceRevision: canonical.sourceRevision,
     question: canonical.question,
-    selection: canonical.selection ?? {},
+    selection: canonicalSelectionJson(canonical.selection ?? {}),
   }));
 }
 function canonicalSourceRevision(value: unknown): string {
@@ -668,8 +687,12 @@ export function createResearchToWorkCoordinator(
         const knownSourceId = textId(knownSource.id ?? knownSource.sourceId, 'source ID');
         const planned = asRecord(await invoke('source.ingest.plan', { id: knownSourceId, ...(canonical.selection ?? {}) }));
         const planRevision = canonicalSourceRevision(planned.sourceVersion ?? planned.sourceRevision ?? canonical.sourceRevision);
-        const prior = receiptStore.read(deriveResearchToWorkFlowId({ ...canonical, sourceId: knownSourceId, sourceRevision: planRevision }));
-        if (prior && !(recoveringStart && prior.flowId === provisionalFlowId)) return replay(prior);
+        const canonicalFlowId = deriveResearchToWorkFlowId({ ...canonical, sourceId: knownSourceId, sourceRevision: planRevision });
+        const prior = receiptStore.read(canonicalFlowId);
+        if (prior && !(recoveringStart && prior.flowId === provisionalFlowId)) {
+          if (recoveringStart && canonicalFlowId !== provisionalFlowId) receiptStore.remove?.(provisionalFlowId, startFingerprint);
+          return replay(prior);
+        }
       }
       resolved = asRecord(await invoke('project.context.resolve', { project: canonical.projectId }));
       const projectId = canonicalProjectId(resolved, canonical.projectId);
@@ -710,7 +733,10 @@ export function createResearchToWorkCoordinator(
       const currentInput = { ...canonical, sourceId, sourceRevision: planRevision };
       const flowId = deriveResearchToWorkFlowId(currentInput);
       const prior = receiptStore.read(flowId);
-      if (prior && !(recoveringStart && prior.flowId === provisionalFlowId)) return replay(prior);
+      if (prior && !(recoveringStart && prior.flowId === provisionalFlowId)) {
+        if (recoveringStart && flowId !== provisionalFlowId) receiptStore.remove?.(provisionalFlowId, startFingerprint);
+        return replay(prior);
+      }
       const persisted = receiptStore.write({
         schemaVersion: SCHEMA_VERSION,
         flowId,
@@ -731,6 +757,7 @@ export function createResearchToWorkCoordinator(
         nextAction: 'Capture an explicit decision with decide.',
         updatedAt: new Date().toISOString(),
       });
+      if (flowId !== provisionalFlowId) receiptStore.remove?.(provisionalFlowId, startFingerprint);
       receiptStore.clearStageInput?.(provisionalFlowId, 'failed');
       return result(persisted, {
         projectId,
@@ -1308,12 +1335,17 @@ function boundedKnowledge(value: Record<string, unknown>): Record<string, unknow
 }
 
 function citationPaths(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.map((item) => {
-    if (typeof item === 'string') return item.trim();
-    if (item && typeof item === 'object' && !Array.isArray(item) && typeof (item as Record<string, unknown>).path === 'string') return ((item as Record<string, unknown>).path as string).trim();
-    return '';
-  }).filter(Boolean).slice(0, MAX_CITATIONS);
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error('Research-to-Work query citations must be an array');
+  return value.map((item, index) => {
+    const path = typeof item === 'string'
+      ? item.trim()
+      : item && typeof item === 'object' && !Array.isArray(item) && typeof (item as Record<string, unknown>).path === 'string'
+        ? ((item as Record<string, unknown>).path as string).trim()
+        : '';
+    if (!path) throw new Error(`Research-to-Work query citation at index ${index} must contain a non-empty path`);
+    return path;
+  }).slice(0, MAX_CITATIONS);
 }
 function evidencePathFromReceipts(sourceId: string, value: unknown): string | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -1379,7 +1411,7 @@ function stageDecisionInput(input: ResearchToWorkDecisionInput, title: string, n
 }
 function queryFingerprint(query: Record<string, unknown>, question: string, citations: string[], selection: Record<string, unknown> = {}): string {
   const explicit = explicitQueryFingerprint(query);
-  return explicit ?? sha256(JSON.stringify({ question, selection, citations: citationBasis(citations) }));
+  return explicit ?? sha256(JSON.stringify({ question, selection: canonicalSelectionJson(selection), citations: citationBasis(citations) }));
 }
 
 function fingerprintResearchToWorkInput(input: ResearchToWorkStartInput): string {

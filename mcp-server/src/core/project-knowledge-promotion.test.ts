@@ -68,6 +68,24 @@ test('exact semantic replay returns the original receipt without duplicating con
     rmSync(vault, { recursive: true, force: true });
   }
 });
+test('different records targeting one knowledge slug cannot overwrite the destination', async () => {
+  const vault = fixture();
+  try {
+    const first = await saveDraft(vault, 'draft-1');
+    const second = await saveDraft(vault, 'draft-2');
+    const operation = promotionOperation(vault);
+    await operation.handler(context(vault), { ...basePromotion, recordId: first.recordId, expectedContentHash: first.contentHash });
+    await assert.rejects(
+      () => operation.handler(context(vault), { ...basePromotion, recordId: second.recordId, expectedContentHash: second.contentHash }),
+      /destination already exists|different promotion/u,
+    );
+    const note = readFileSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md'), 'utf8');
+    assert.match(note, /source-record: .*draft-1\.json/u);
+    assert.doesNotMatch(note, /draft-2\.json/u);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
 
 test('promotion rejects agent reviewers, stale hashes, missing apply, invalid citations, unsafe IDs, and changed replay inputs', async () => {
   const vault = fixture();
@@ -206,11 +224,11 @@ function fixture(): string {
   return vault;
 }
 
-async function saveDraft(vault: string): Promise<{ recordId: string; contentHash: string }> {
+async function saveDraft(vault: string, recordId = 'draft-1'): Promise<{ recordId: string; contentHash: string }> {
   const operation = makeProjectMemoryOps(vault).find((item) => item.name === 'memory.research.record.save')!;
   const result = await operation.handler(context(vault), {
     project: 'project/alpha',
-    recordId: 'draft-1',
+    recordId,
     question: 'What did the evidence establish?',
     observations: ['The local path is deterministic.'],
     decisions: ['Promote only after human review.'],
@@ -227,7 +245,12 @@ async function saveDraft(vault: string): Promise<{ recordId: string; contentHash
     ],
     reviewStatus: 'reviewed',
   });
-  return { recordId: 'draft-1', contentHash: (result as unknown as { record: { contentHash: string } }).record.contentHash };
+  if (!result || typeof result !== 'object' || Array.isArray(result) || !('record' in result)) throw new Error('draft save returned no record');
+  const saved = result.record;
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !('contentHash' in saved) || typeof saved.contentHash !== 'string') {
+    throw new Error('draft save returned no content hash');
+  }
+  return { recordId, contentHash: saved.contentHash };
 }
 
 function promotionOperation(vault: string) {

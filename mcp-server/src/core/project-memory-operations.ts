@@ -310,8 +310,8 @@ function promoteProjectKnowledge(
 ): Record<string, unknown> {
   const project = resolveProjectContext(vaultPath, params.project as string, 'memory.project.knowledge.promote', { recordCompatibility: false });
   if (params.project !== project.projectId) throw badRequest('project must be the canonical project/<slug> ID');
-  const recordId = safeSegment(params.recordId, 'recordId');
-  return withPromotionLock(vaultPath, project.slug, recordId, () => promoteProjectKnowledgeLocked(vaultPath, store, ctx, params));
+  const slug = promotionSlug(params.slug);
+  return withPromotionLock(vaultPath, project.slug, slug, () => promoteProjectKnowledgeLocked(vaultPath, store, ctx, params));
 }
 
 function promoteProjectKnowledgeLocked(
@@ -946,8 +946,8 @@ function canonicalJson(value: unknown): string {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
-function withPromotionLock<T>(vaultPath: string, projectSlug: string, recordId: string, fn: () => T): T {
-  const lockPath = resolve(vaultPath, '10-Projects', projectSlug, '.research-to-work-promotion', `${recordId}.lock`);
+function withPromotionLock<T>(vaultPath: string, projectSlug: string, slug: string, fn: () => T): T {
+  const lockPath = resolve(vaultPath, '10-Projects', projectSlug, '.research-to-work-promotion', `${slug}.lock`);
   mkdirSync(dirname(lockPath), { recursive: true });
   const owner = `${process.pid}:${randomUUID()}`;
   const started = Date.now();

@@ -198,12 +198,14 @@ test('start input fingerprints and flow IDs are deterministic after bounded cano
     sourceId: ' source-1 ',
     sourceRevision: ' rev-2 ',
     question: ' What does this support? ',
+    selection: { maxResults: 10, adapters: ['filesystem'], includeRemote: false },
   };
   const second = {
     projectId: 'project/alpha',
     sourceId: 'source-1',
     sourceRevision: 'rev-2',
     question: 'What does this support?',
+    selection: { includeRemote: false, adapters: ['filesystem'], maxResults: 10 },
   };
   assert.equal(fingerprintResearchToWorkStartInput(first), fingerprintResearchToWorkStartInput(second));
   assert.equal(deriveResearchToWorkFlowId(first), deriveResearchToWorkFlowId(second));
@@ -577,7 +579,7 @@ test('identical start retries a failed ingest plan instead of replaying a dead-e
   try {
     const catalog = fakeCatalog((operation) => {
       if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
-      if (operation === 'source.register') return { id: 'source-1', path: '00-Inbox/Sources/source-1.md' };
+      if (operation === 'source.register') return { id: 'source-actual', path: '00-Inbox/Sources/source-1.md' };
       if (operation === 'source.ingest.plan') {
         plans += 1;
         if (plans === 1) throw new Error('provider unavailable');
@@ -588,11 +590,13 @@ test('identical start retries a failed ingest plan instead of replaying a dead-e
       if (operation === 'query.answer') return { trace: { fingerprint: 'sha256:query' }, citations: [{ path: '00-Inbox/Evidence/source-1.md#L1' }] };
       throw new Error(`unexpected operation ${operation}`);
     });
-    const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha'));
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    const coordinator = createResearchToWorkCoordinator(catalog, store);
     await assert.rejects(() => coordinator.start(startInput()), /provider unavailable/u);
     const retried = await coordinator.start(startInput());
     assert.equal(retried.stage, 'awaiting_decision');
     assert.equal(plans, 2);
+    assert.equal(store.read(deriveResearchToWorkFlowId(startInput())), undefined);
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
@@ -638,6 +642,27 @@ test('start rejects sensitive query selection before receipt or staged-input per
       /sensitive key/u,
     );
     assert.equal(existsSync(join(vault, '01-Projects')), false);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('start rejects malformed query citation entries instead of dropping them', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-malformed-citation-'));
+  try {
+    const catalog = fakeCatalog((operation) => {
+      if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
+      if (operation === 'source.register') return { id: 'source-1', path: '00-Inbox/Sources/source-1.md' };
+      if (operation === 'source.ingest.plan') return { planId: 'plan-1', sourceVersion: 'rev-1', status: 'ready' };
+      if (operation === 'source.ingest.run') return { run: { runId: 'run-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'source.ingest.verify') return { verified: true, run: { state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'query.answer') return { citations: [{ path: '00-Inbox/Evidence/source-1.md#L1' }, { bogus: 'not-a-target' }] };
+      throw new Error(`unexpected operation ${operation}`);
+    });
+    await assert.rejects(
+      () => createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha')).start(startInput()),
+      /citation at index 1/u,
+    );
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
