@@ -130,10 +130,19 @@ export function canonicalizeResearchToWorkStartInput(
 ): ResearchToWorkStartInput {
   const projectId = normalizeProjectId(input.projectId);
   const sourceId = boundedRequiredId(input.sourceId, 'source ID');
-  const sourceRevision = boundedRequiredString(String(input.sourceRevision), 'source revision');
+  const sourceRevision = canonicalSourceRevision(input.sourceRevision);
   const question = boundedText(input.question, 'question', MAX_START_QUESTION_LENGTH);
   if (!question) throw new Error('Research-to-Work question must not be empty');
   return { projectId, sourceId, sourceRevision, question };
+}
+function canonicalSourceRevision(value: unknown): string {
+  if (typeof value === 'string') {
+    return boundedRequiredString(value, 'source revision');
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return boundedRequiredString(String(value), 'source revision');
+  }
+  throw new Error('Research-to-Work source revision must be a non-empty string or finite number');
 }
 
 export function fingerprintResearchToWorkStartInput(
@@ -290,9 +299,10 @@ function safeRelativePath(value: unknown, label: string): string {
 }
 
 function redactAbsolutePaths(value: string): string {
-  return value
-    .replace(/[A-Za-z]:[\\/][^\s"'`]+/gu, '[redacted-path]')
-    .replace(/(^|[\s("'])\/(?:Users|home|private|tmp|var|etc)\/[^\s"'`)]+/gu, '$1[redacted-path]');
+  return value.replace(
+    /(^|[\s("'=:,;])((?:[A-Za-z]:[\\/]|\\\\[^\\/\s"'`]+[\\/]|\/(?!\/))[^\s"'`]+)/gu,
+    '$1[redacted-path]',
+  );
 }
 
 function sha256(value: string): string {

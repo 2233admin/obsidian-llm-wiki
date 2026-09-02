@@ -14,6 +14,7 @@ import {
   deriveResearchToWorkFlowId,
   fingerprintResearchToWorkStartInput,
   type ResearchToWorkFlowReceipt,
+  type ResearchToWorkStartInput,
 } from './research-to-work.js';
 
 function receipt(overrides: Partial<ResearchToWorkFlowReceipt> = {}): ResearchToWorkFlowReceipt {
@@ -123,6 +124,21 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
     assert.throws(() => store.write(receipt({ projectId: 'project/beta' })), /project/u);
     assert.throws(() => store.write(receipt({ evidencePath: 'C:\\absolute\\local\\path' })), /path/u);
 
+    const unsafeText = store.write(receipt({
+      citations: ['/workspace/secret.txt', '/opt/app/file', '\\\\server\\share\\secret'],
+      diagnostics: ['diagnostic /workspace/private', 'diagnostic /opt/app/private', 'diagnostic \\\\server\\share\\private'],
+      nextAction: 'inspect /workspace/private, /opt/app/private, \\\\server\\share\\private',
+    }));
+    const unsafeSerialized = readFileSync(
+      join(vault, '01-Projects/alpha/runs/research-to-work/flow-1.json'),
+      'utf8',
+    );
+    assert.equal(unsafeSerialized.includes('/workspace/secret.txt'), false);
+    assert.equal(unsafeSerialized.includes('/opt/app/file'), false);
+    assert.equal(unsafeSerialized.includes('\\\\server\\share\\secret'), false);
+    assert.match(unsafeSerialized, /redacted-path/u);
+    assert.equal(unsafeText.nextAction?.includes('/workspace/'), false);
+
     const bounded = store.write(receipt({
       citations: Array.from({ length: 100 }, (_, index) => `citation-${index}`),
       diagnostics: Array.from({ length: 100 }, (_, index) => `diagnostic-${index}`),
@@ -161,4 +177,22 @@ test('start input fingerprints and flow IDs are deterministic after bounded cano
   assert.equal(fingerprintResearchToWorkStartInput(first), fingerprintResearchToWorkStartInput(second));
   assert.equal(deriveResearchToWorkFlowId(first), deriveResearchToWorkFlowId(second));
   assert.match(deriveResearchToWorkFlowId(first), /^research-to-work\/alpha\/[a-f0-9]{24}$/u);
+});
+
+test('start input fingerprints require a real finite source revision', () => {
+  const base = {
+    projectId: 'project/alpha',
+    sourceId: 'source-1',
+    question: 'What does this support?',
+  };
+  for (const sourceRevision of [undefined, null, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.throws(
+      () => fingerprintResearchToWorkStartInput({ ...base, sourceRevision } as ResearchToWorkStartInput),
+      /source revision/u,
+    );
+  }
+  assert.equal(
+    fingerprintResearchToWorkStartInput({ ...base, sourceRevision: 2 }),
+    fingerprintResearchToWorkStartInput({ ...base, sourceRevision: '2' }),
+  );
 });
