@@ -194,7 +194,7 @@ export function createResearchToWorkReceiptStore(
 
   const lock = <T>(flowId: string, fn: () => T): T => {
     const path = receiptPath(vaultPath, projectSlug, flowId);
-    return withReceiptLock(`${path}.flow`, fn);
+    return withReceiptLock(vaultPath, `${path}.flow`, fn);
   };
   return {
     read(flowId) {
@@ -223,7 +223,7 @@ export function createResearchToWorkReceiptStore(
 
     update(flowId, expectedStage, updater) {
       const path = receiptPath(vaultPath, projectSlug, flowId);
-      return withReceiptLock(`${path}.flow`, () => {
+      return withReceiptLock(vaultPath, `${path}.flow`, () => {
         const current = existsSync(path)
           ? parseReceipt(JSON.parse(readFileSync(path, 'utf8')) as unknown, canonicalProjectId)
           : undefined;
@@ -245,13 +245,14 @@ export function createResearchToWorkReceiptStore(
     },
     remove(flowId, expectedInputFingerprint) {
       const path = receiptPath(vaultPath, projectSlug, flowId);
-      return withReceiptLock(`${path}.flow`, () => {
+      return withReceiptLock(vaultPath, `${path}.flow`, () => {
         if (!existsSync(path)) return false;
         const current = parseReceipt(JSON.parse(readFileSync(path, 'utf8')) as unknown, canonicalProjectId);
         assertRequestedFlowIdentity(current, flowId);
         if (current.inputFingerprint !== expectedInputFingerprint
           || (current.stage !== 'awaiting_decision' && !(current.stage === 'failed' && current.failedStage === 'awaiting_decision'))) return false;
         const failedInputPath = `${path}.failed.input.json`;
+        assertReceiptPathSafe(vaultPath, failedInputPath);
         if (existsSync(failedInputPath)) {
           parseStageInputPayload(JSON.parse(readFileSync(failedInputPath, 'utf8')) as unknown, flowId, false);
         }
@@ -269,7 +270,8 @@ export function createResearchToWorkReceiptStore(
       const canonicalTargetInputFingerprint = boundedRequiredString(targetInputFingerprint, 'alias target fingerprint');
       const sourcePath = receiptPath(vaultPath, projectSlug, flowId);
       const markerPath = `${sourcePath}.alias.json`;
-      withReceiptLock(`${sourcePath}.flow`, () => {
+      assertReceiptPathSafe(vaultPath, markerPath);
+      withReceiptLock(vaultPath, `${sourcePath}.flow`, () => {
         const current = existsSync(sourcePath)
           ? parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId)
           : undefined;
@@ -289,7 +291,8 @@ export function createResearchToWorkReceiptStore(
     recoverAlias(flowId, expectedInputFingerprint) {
       const sourcePath = receiptPath(vaultPath, projectSlug, flowId);
       const markerPath = `${sourcePath}.alias.json`;
-      return withReceiptLock(`${sourcePath}.flow`, () => {
+      assertReceiptPathSafe(vaultPath, markerPath);
+      return withReceiptLock(vaultPath, `${sourcePath}.flow`, () => {
         if (!existsSync(markerPath)) return undefined;
         let marker: { flowId?: unknown; expectedInputFingerprint?: unknown; targetFlowId?: unknown; targetInputFingerprint?: unknown };
         try {
@@ -308,6 +311,7 @@ export function createResearchToWorkReceiptStore(
         const targetPath = receiptPath(vaultPath, projectSlug, canonicalTargetFlowId);
         if (!existsSync(targetPath)) {
           const failedInputPath = `${sourcePath}.failed.input.json`;
+          assertReceiptPathSafe(vaultPath, failedInputPath);
           if (existsSync(sourcePath)) {
             const source = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
             if (source.flowId !== flowId || source.inputFingerprint !== expectedInputFingerprint
@@ -341,6 +345,7 @@ export function createResearchToWorkReceiptStore(
           throw new Error('Research-to-Work alias target changed; reconciliation is rejected');
         }
         const failedInputPath = `${sourcePath}.failed.input.json`;
+        assertReceiptPathSafe(vaultPath, failedInputPath);
         if (existsSync(sourcePath)) {
           const source = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
           if (source.flowId !== flowId || source.inputFingerprint !== expectedInputFingerprint
@@ -371,8 +376,9 @@ export function createResearchToWorkReceiptStore(
         throw new Error('Research-to-Work staged input exceeds its size limit');
       }
       const path = `${receiptPath(vaultPath, projectSlug, flowId)}.${stage}.input.json`;
+      assertReceiptPathSafe(vaultPath, path);
       const sourcePath = receiptPath(vaultPath, projectSlug, flowId);
-      withReceiptLock(`${sourcePath}.flow`, () => {
+      withReceiptLock(vaultPath, `${sourcePath}.flow`, () => {
         const sourceExists = existsSync(sourcePath);
         if (sourceExists) {
           const current = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
@@ -384,14 +390,16 @@ export function createResearchToWorkReceiptStore(
           const existing = JSON.parse(readFileSync(path, 'utf8')) as unknown;
           parseStageInputPayload(existing, flowId, sourceExists);
         }
+        assertReceiptPathSafe(vaultPath, `${sourcePath}.alias.json`);
         if (existsSync(`${sourcePath}.alias.json`)) throw new Error('Research-to-Work alias reconciliation is in progress');
-        withReceiptLock(path, () => atomicJson(path, { flowId, value }));
+        withReceiptLock(vaultPath, path, () => atomicJson(path, { flowId, value }));
       });
       return relative(vaultPath, path).replaceAll('\\', '/');
     },
     readStageInput(flowId, stage) {
       const path = `${receiptPath(vaultPath, projectSlug, flowId)}.${stage}.input.json`;
       const sourcePath = receiptPath(vaultPath, projectSlug, flowId);
+      assertReceiptPathSafe(vaultPath, path);
       const sourceExists = existsSync(sourcePath);
       if (sourceExists) {
         const current = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
@@ -411,7 +419,8 @@ export function createResearchToWorkReceiptStore(
     clearStageInput(flowId, stage) {
       const path = `${receiptPath(vaultPath, projectSlug, flowId)}.${stage}.input.json`;
       const sourcePath = receiptPath(vaultPath, projectSlug, flowId);
-      withReceiptLock(`${sourcePath}.flow`, () => {
+      assertReceiptPathSafe(vaultPath, path);
+      withReceiptLock(vaultPath, `${sourcePath}.flow`, () => {
         const sourceExists = existsSync(sourcePath);
         if (sourceExists) {
           const current = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
@@ -427,39 +436,62 @@ export function createResearchToWorkReceiptStore(
     },
   };
 }
-function withReceiptLock<T>(path: string, fn: () => T): T {
-  mkdirSync(dirname(path), { recursive: true });
+function releaseReceiptLock(lockPath: string, ownerPayload: string): void {
+  const displaced = `${lockPath}.release-${randomUUID()}`;
+  try {
+    renameSync(lockPath, displaced);
+    const actual = readFileSync(join(displaced, LOCK_METADATA_NAME), 'utf8');
+    if (actual === ownerPayload) rmSync(displaced, { recursive: true, force: true });
+    else {
+      try { renameSync(displaced, lockPath); } catch { /* successor owns lock */ }
+    }
+  } catch {
+    // A recovered or already-released lock is not ours to remove.
+  }
+}
+
+function withReceiptLock<T>(vaultPath: string, path: string, fn: () => T): T {
+  assertReceiptPathSafe(vaultPath, path);
   const lockPath = `${path}.lock`;
+  assertReceiptPathSafe(vaultPath, lockPath);
+  assertReceiptPathSafe(vaultPath, join(lockPath, LOCK_METADATA_NAME));
+  mkdirSync(dirname(path), { recursive: true });
   const owner = `${process.pid}:${randomUUID()}`;
+  const ownerPayload = JSON.stringify({ owner, pid: process.pid, acquiredAt: new Date().toISOString(), expiresAt: Date.now() + LOCK_TTL_MS });
   const started = Date.now();
   let ownerWritten = false;
+  const recoverStaleLock = (): boolean => {
+    const displaced = `${lockPath}.stale-${randomUUID()}`;
+    try {
+      const observed = readFileSync(join(lockPath, LOCK_METADATA_NAME), 'utf8');
+      renameSync(lockPath, displaced);
+      const actual = readFileSync(join(displaced, LOCK_METADATA_NAME), 'utf8');
+      if (actual !== observed) {
+        try { renameSync(displaced, lockPath); } catch { /* successor owns lock */ }
+        return false;
+      }
+      rmSync(displaced, { recursive: true, force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  };
   while (true) {
     try {
       mkdirSync(lockPath);
-      writeFileSync(
-        join(lockPath, LOCK_METADATA_NAME),
-        JSON.stringify({ owner, pid: process.pid, acquiredAt: new Date().toISOString(), expiresAt: Date.now() + LOCK_TTL_MS }),
-        { encoding: 'utf8', flag: 'wx' },
-      );
+      writeFileSync(join(lockPath, LOCK_METADATA_NAME), ownerPayload, { encoding: 'utf8', flag: 'wx' });
       ownerWritten = true;
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-        rmSync(lockPath, { recursive: true, force: true });
         throw new Error(`Research-to-Work receipt lock unavailable: ${path}`, { cause: error });
       }
       try {
-        const metadata = JSON.parse(readFileSync(join(lockPath, LOCK_METADATA_NAME), 'utf8')) as { owner?: unknown; expiresAt?: unknown };
-        if (typeof metadata.expiresAt === 'number' && metadata.expiresAt <= Date.now()) {
-          rmSync(lockPath, { recursive: true, force: true });
-          continue;
-        }
+        const metadata = JSON.parse(readFileSync(join(lockPath, LOCK_METADATA_NAME), 'utf8')) as { expiresAt?: unknown };
+        if (typeof metadata.expiresAt === 'number' && metadata.expiresAt <= Date.now() && recoverStaleLock()) continue;
       } catch {
         try {
-          if (Date.now() - statSync(lockPath).mtimeMs >= LOCK_TTL_MS) {
-            rmSync(lockPath, { recursive: true, force: true });
-            continue;
-          }
+          if (Date.now() - statSync(lockPath).mtimeMs >= LOCK_TTL_MS && recoverStaleLock()) continue;
         } catch {
           continue;
         }
@@ -474,14 +506,7 @@ function withReceiptLock<T>(path: string, fn: () => T): T {
   try {
     return fn();
   } finally {
-    if (ownerWritten) {
-      try {
-        const metadata = JSON.parse(readFileSync(join(lockPath, LOCK_METADATA_NAME), 'utf8')) as { owner?: unknown };
-        if (metadata.owner === owner) rmSync(lockPath, { recursive: true, force: true });
-      } catch {
-        // A crashed or concurrently recovered lock is owned by another process.
-      }
-    }
+    if (ownerWritten) releaseReceiptLock(lockPath, ownerPayload);
   }
 }
 
@@ -1071,7 +1096,7 @@ export function createResearchToWorkCoordinator(
       }));
       const rawCitations = citationPaths(query.citations);
       await validateQueryCitations(catalog, rawCitations, evidencePath);
-      if (!hasEvidenceCitation(rawCitations, evidencePath)) throw new Error('Query must cite the local Evidence Note');
+      if (!hasEvidenceCitation(rawCitations, evidencePath)) throw new QueryCitationValidationError('Query must cite the local Evidence Note');
       const citations = boundedCitationPaths(rawCitations, evidencePath);
       const currentInput = { ...canonical, sourceId, sourceRevision: planRevision };
       const flowId = deriveResearchToWorkFlowId(currentInput);
@@ -1113,6 +1138,7 @@ export function createResearchToWorkCoordinator(
         ...query,
       });
     } catch (error) {
+      if (error instanceof QueryCitationValidationError) throw error;
       let startStagingPath = receiptStore.read(provisionalFlowId)?.startStagingPath;
       if (!startStagingPath) {
         try {
@@ -1792,11 +1818,36 @@ function explicitQueryFingerprint(query: Record<string, unknown>): string | unde
   const candidate = trace?.fingerprint ?? query.traceFingerprint;
   return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : undefined;
 }
+class QueryCitationValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'QueryCitationValidationError';
+  }
+}
+
 async function validateQueryCitations(catalog: OperationCatalog, citations: string[], evidencePath?: string): Promise<void> {
-  if (citations.length === 0) throw new Error('query.answer returned no citation targets');
+  if (citations.length === 0) throw new QueryCitationValidationError('query.answer returned no citation targets');
   const readOperation = typeof catalog.get === 'function' ? catalog.get('vault.read') : undefined;
   for (const citation of citations) {
-    const target = citation.split('#', 1)[0]!;
+    const fragmentIndex = citation.indexOf('#');
+    const target = fragmentIndex < 0 ? citation : citation.slice(0, fragmentIndex);
+    const fragment = fragmentIndex < 0 ? '' : citation.slice(fragmentIndex + 1);
+    let params: Array<readonly [string, string]>;
+    let decodedFragment: string;
+    try {
+      params = decodeUriParams(fragment);
+      decodedFragment = decodeUriComponentBounded(fragment);
+    } catch {
+      throw new QueryCitationValidationError('query.answer citation fragment encoding is invalid');
+    }
+    if (
+      params.some(([key, entryValue]) => isSensitiveUrlQueryKey(key)
+        || containsSensitiveSelectionValue(entryValue)
+        || containsSensitiveSelectionValue(`${key}=${entryValue}`))
+      || containsSensitiveSelectionValue(decodedFragment)
+    ) {
+      throw new QueryCitationValidationError('query.answer citation fragment must not contain credentials');
+    }
     if (
       target.includes('\\')
       || target.includes('\0')
@@ -1805,10 +1856,10 @@ async function validateQueryCitations(catalog: OperationCatalog, citations: stri
       || /^file:/iu.test(target)
       || /^[A-Za-z]:/u.test(target)
       || (!readOperation && evidencePath !== undefined && target !== evidencePath)
-    ) throw new Error(`query.answer citation target is not a local searchable Evidence Note: ${target}`);
+    ) throw new QueryCitationValidationError(`query.answer citation target is not a local searchable Evidence Note: ${target}`);
     if (readOperation) {
       const value = asRecord(await catalog.invoke('vault.read', { path: target }));
-      if (typeof value.content !== 'string' || !value.content.trim()) throw new Error(`query.answer citation target is missing or not searchable: ${target}`);
+      if (typeof value.content !== 'string' || !value.content.trim()) throw new QueryCitationValidationError(`query.answer citation target is missing or not searchable: ${target}`);
     }
   }
 }

@@ -9,6 +9,7 @@ const bundles = [
   'memu-query.js',
   'usage-cli.js',
   'session-archiver.js',
+  'research-to-work-cli.js',
 ];
 for (const bundle of bundles) {
   if (statSync(new URL(`../${bundle}`, import.meta.url)).size === 0) {

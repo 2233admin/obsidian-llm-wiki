@@ -182,6 +182,42 @@ test('receipt store rejects symlinked receipt roots outside the vault', () => {
     rmSync(outside, { recursive: true, force: true });
   }
 });
+test('receipt store rejects symlinked staged sidecars outside the vault', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-sidecar-symlink-'));
+  const outside = join(mkdtempSync(join(tmpdir(), 'research-to-work-sidecar-outside-')), 'stage.json');
+  try {
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    store.write(receipt());
+    writeFileSync(outside, JSON.stringify({ flowId: receipt().flowId, value: { kind: 'outside' } }), 'utf8');
+    const sidecar = join(vault, '01-Projects', 'alpha', 'runs', 'research-to-work', 'flow-1.json.failed.input.json');
+    symlinkSync(outside, sidecar, 'file');
+    assert.throws(() => store.readStageInput?.(receipt().flowId, 'failed'), /escapes the vault/u);
+    assert.throws(() => store.writeStageInput?.(receipt().flowId, 'failed', { kind: 'replacement' }), /escapes the vault/u);
+    assert.throws(() => store.clearStageInput?.(receipt().flowId, 'failed'), /escapes the vault/u);
+    assert.equal(readFileSync(outside, 'utf8').includes('outside'), true);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+    rmSync(outside, { force: true });
+  }
+});
+test('receipt store rejects symlinked receipt locks outside the vault', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-lock-symlink-'));
+  const outside = mkdtempSync(join(tmpdir(), 'research-to-work-lock-outside-'));
+  try {
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    store.write(receipt());
+    const receiptPath = join(vault, '01-Projects', 'alpha', 'runs', 'research-to-work', 'flow-1.json');
+    symlinkSync(outside, `${receiptPath}.flow.lock`, 'junction');
+    assert.throws(
+      () => store.update(receipt().flowId, receipt().stage, (current) => current),
+      /escapes the vault/u,
+    );
+    assert.equal(readdirSync(outside).length, 0);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
 test('staged sidecars retain exact flow identity after receipt deletion', () => {
   const vault = mkdtempSync(join(tmpdir(), 'research-to-work-sidecar-identity-'));
   try {
@@ -1019,6 +1055,32 @@ test('start rejects malformed query citation entries instead of dropping them', 
       () => createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha')).start(startInput()),
       /citation at index 16/u,
     );
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+test('start rejects credential-bearing citation fragments before receipt staging', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-citation-fragment-secret-'));
+  try {
+    const catalog = fakeCatalog((operation) => {
+      if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
+      if (operation === 'source.register') return { id: 'source-1', path: '00-Inbox/Sources/source-1.md' };
+      if (operation === 'source.ingest.plan') return { planId: 'plan-1', sourceVersion: 'rev-1', status: 'ready' };
+      if (operation === 'source.ingest.run') return { run: { runId: 'run-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'source.ingest.verify') return { verified: true, run: { state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'query.answer') {
+        return { citations: [{ path: '00-Inbox/Evidence/source-1.md#%2574oken%253dSECRET' }] };
+      }
+      throw new Error(`unexpected operation ${operation}`);
+    });
+    await assert.rejects(
+      () => createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha')).start(startInput()),
+      /citation fragment must not contain credentials/u,
+    );
+    const flowId = deriveResearchToWorkFlowId(startInput());
+    const receiptPath = join(vault, '01-Projects', 'alpha', 'runs', 'research-to-work', `${flowId.split('/').at(-1)}.json`);
+    assert.equal(existsSync(receiptPath), false);
+    assert.equal(existsSync(`${receiptPath}.failed.input.json`), false);
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }

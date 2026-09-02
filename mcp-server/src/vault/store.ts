@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   realpathSync,
@@ -10,7 +11,45 @@ import {
   appendFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { badRequest, conflict, notFound } from '../core/types.js';
+function displaceLockIfUnchanged(lockPath: string, expected: string): boolean {
+  const displaced = `${lockPath}.stale-${randomUUID()}`;
+  try {
+    renameSync(lockPath, displaced);
+    const actual = readFileSync(displaced, 'utf-8');
+    if (actual !== expected) {
+      try {
+        renameSync(displaced, lockPath);
+      } catch {
+        // A successor already owns the canonical lock path.
+      }
+      return false;
+    }
+    rmSync(displaced, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function releaseOwnedLock(lockPath: string, ownerPayload: string): void {
+  const displaced = `${lockPath}.release-${randomUUID()}`;
+  try {
+    renameSync(lockPath, displaced);
+    const actual = readFileSync(displaced, 'utf-8');
+    if (actual === ownerPayload) rmSync(displaced, { force: true });
+    else {
+      try {
+        renameSync(displaced, lockPath);
+      } catch {
+        // A successor already owns the canonical lock path.
+      }
+    }
+  } catch {
+    // A recovered or already-released lock is not ours to remove.
+  }
+}
 
 const DEFAULT_LOCK_TTL_MS = 60_000;
 const PROTECTED_DIRS = new Set(['.obsidian', '.trash', '.git', 'node_modules']);
@@ -180,28 +219,36 @@ export class FileVaultStore implements VaultStore {
     const fullPath = this.resolvePath(path);
     mkdirSync(dirname(fullPath), { recursive: true });
     const lockPath = `${fullPath}.lock`;
-    const acquire = () =>
-      writeFileSync(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }), {
+    this.assertRealPathInsideVault(lockPath);
+    const owner = `${process.pid}:${randomUUID()}`;
+    const ownerPayload = JSON.stringify({ owner, pid: process.pid, timestamp: Date.now() });
+    let ownerWritten = false;
+    const acquire = () => {
+      writeFileSync(lockPath, ownerPayload, {
         encoding: 'utf-8',
         flag: 'wx',
       });
+      ownerWritten = true;
+    };
 
     try {
       acquire();
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const observed = existsSync(lockPath) ? readFileSync(lockPath, 'utf-8') : '';
       const ageMs = existsSync(lockPath)
         ? Date.now() - statSync(lockPath).mtimeMs
         : this.lockTtlMs + 1;
-      if (ageMs < this.lockTtlMs) throw conflict(`Lock conflict on ${path.split('/').at(-1)}`);
-      rmSync(lockPath, { force: true });
+      if (ageMs < this.lockTtlMs || !displaceLockIfUnchanged(lockPath, observed)) {
+        throw conflict(`Lock conflict on ${path.split('/').at(-1)}`);
+      }
       acquire();
     }
 
     try {
       return fn();
     } finally {
-      rmSync(lockPath, { force: true });
+      if (ownerWritten) releaseOwnedLock(lockPath, ownerPayload);
     }
   }
 

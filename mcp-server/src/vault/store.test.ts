@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -68,6 +68,16 @@ describe('FileVaultStore', () => {
 
     assert.equal(store.readText('notes/stale.md'), 'recovered');
     assert.equal(store.exists('notes/stale.md.lock'), false);
+  });
+  it('does not remove a lock replaced by another owner', () => {
+    const store = makeStore();
+    const target = store.resolvePath('notes/owned.md');
+    const lock = `${target}.lock`;
+    store.withLock('notes/owned.md', () => {
+      writeFileSync(lock, JSON.stringify({ owner: 'other-process:token' }), 'utf8');
+    });
+    assert.equal(existsSync(lock), true);
+    rmSync(lock, { force: true });
   });
 
   it('is the persistence seam used by project and source operations', async () => {

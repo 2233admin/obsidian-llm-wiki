@@ -6,7 +6,8 @@
 //
 // TS-only, no python subprocess.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Operation, OperationContext } from '../core/types.js';
 import { conflict, makeErr } from '../core/types.js';
@@ -59,24 +60,62 @@ function safeSegment(value: string, label: string): string {
   return trimmed;
 }
 
+function displaceIssueLockIfUnchanged(lockPath: string, expected: string): boolean {
+  const displaced = `${lockPath}.stale-${randomUUID()}`;
+  try {
+    renameSync(lockPath, displaced);
+    const actual = readFileSync(displaced, 'utf8');
+    if (actual !== expected) {
+      try { renameSync(displaced, lockPath); } catch { /* successor owns lock */ }
+      return false;
+    }
+    rmSync(displaced, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function releaseIssueLock(lockPath: string, ownerPayload: string): void {
+  const displaced = `${lockPath}.release-${randomUUID()}`;
+  try {
+    renameSync(lockPath, displaced);
+    const actual = readFileSync(displaced, 'utf8');
+    if (actual === ownerPayload) rmSync(displaced, { force: true });
+    else {
+      try { renameSync(displaced, lockPath); } catch { /* successor owns lock */ }
+    }
+  } catch {
+    // A recovered or already-released lock is not ours to remove.
+  }
+}
+
 const ISSUE_CREATE_LOCK_TTL_MS = 30_000;
 
 function withFileLock<T>(fullPath: string, fn: () => T): T {
   mkdirSync(dirname(fullPath), { recursive: true });
   const lockPath = `${fullPath}.lock`;
+  const ownerPayload = JSON.stringify({ owner: `${process.pid}:${randomUUID()}`, pid: process.pid, timestamp: Date.now() });
+  let ownerWritten = false;
+  const acquire = () => {
+    writeFileSync(lockPath, ownerPayload, { encoding: 'utf8', flag: 'wx' });
+    ownerWritten = true;
+  };
   try {
-    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }), { encoding: 'utf8', flag: 'wx' });
+    acquire();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    const observed = existsSync(lockPath) ? readFileSync(lockPath, 'utf8') : '';
     const ageMs = existsSync(lockPath) ? Date.now() - statSync(lockPath).mtimeMs : ISSUE_CREATE_LOCK_TTL_MS + 1;
-    if (ageMs < ISSUE_CREATE_LOCK_TTL_MS) throw conflict(`Lock conflict on ${fullPath}`);
-    rmSync(lockPath, { force: true });
-    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }), { encoding: 'utf8', flag: 'wx' });
+    if (ageMs < ISSUE_CREATE_LOCK_TTL_MS || !displaceIssueLockIfUnchanged(lockPath, observed)) {
+      throw conflict(`Lock conflict on ${fullPath}`);
+    }
+    acquire();
   }
   try {
     return fn();
   } finally {
-    rmSync(lockPath, { force: true });
+    if (ownerWritten) releaseIssueLock(lockPath, ownerPayload);
   }
 }
 
