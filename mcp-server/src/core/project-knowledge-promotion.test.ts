@@ -246,6 +246,7 @@ test('promotion rejects credential-bearing URI query and fragment values in titl
       'Result https://example.com/callback#state=Bearer%2520abc123',
       'Result https://example.com/callback#state=token%253Dsecret',
       'Result https://example.com/callback#state=eyJabcdefgh%252Eijklmnop%252Eqrstuvwx',
+      'Result https://example.com/callback?state=hello%25252520world',
     ]) {
       await assert.rejects(
         () => promotionOperation(vault).handler(context(vault), {
@@ -254,7 +255,7 @@ test('promotion rejects credential-bearing URI query and fragment values in titl
           expectedContentHash: contentHash,
           title,
         }),
-        /credential-bearing URLs/u,
+        /credential-bearing URLs|too deeply nested|malformed URI/u,
       );
     }
     assert.equal(existsSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md')), false);

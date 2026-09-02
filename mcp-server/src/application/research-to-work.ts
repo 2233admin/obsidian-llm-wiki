@@ -728,10 +728,8 @@ function boundedSourceId(value: unknown, label: string): string {
       throw new Error(`Research-to-Work ${label} must be a valid HTTP(S) URL`);
     }
     const fragment = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : '';
+    const params = [...decodeUriParams(parsed.search.slice(1)), ...decodeUriParams(fragment)];
     const decodedFragment = decodeUriComponentBounded(fragment);
-    const fragmentParams = new URLSearchParams(decodedFragment);
-    const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()]
-      .map(([key, entryValue]) => [decodeUriComponentBounded(key), decodeUriComponentBounded(entryValue)] as const);
     if (
       (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
       || parsed.username
@@ -767,6 +765,18 @@ function decodeUriComponentBounded(value: string): string {
   }
   if (current.includes('%')) throw new Error('Research-to-Work source URL percent encoding is too deeply nested');
   return current;
+}
+function decodeUriParams(raw: string): Array<readonly [string, string]> {
+  if (!raw) return [];
+  return raw.split('&').map((part) => {
+    const separator = part.indexOf('=');
+    const rawKey = separator < 0 ? part : part.slice(0, separator);
+    const rawValue = separator < 0 ? '' : part.slice(separator + 1);
+    return [
+      decodeUriComponentBounded(rawKey.replaceAll('+', ' ')),
+      decodeUriComponentBounded(rawValue.replaceAll('+', ' ')),
+    ] as const;
+  });
 }
 
 function assertSourceDescriptor(

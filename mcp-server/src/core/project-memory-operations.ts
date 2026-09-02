@@ -651,6 +651,18 @@ function decodePromotionUriComponent(value: string): string {
   if (current.includes('%')) throw badRequest('title URI encoding is too deeply nested');
   return current;
 }
+function decodePromotionUriParams(raw: string): Array<readonly [string, string]> {
+  if (!raw) return [];
+  return raw.split('&').map((part) => {
+    const separator = part.indexOf('=');
+    const rawKey = separator < 0 ? part : part.slice(0, separator);
+    const rawValue = separator < 0 ? '' : part.slice(separator + 1);
+    return [
+      decodePromotionUriComponent(rawKey.replaceAll('+', ' ')),
+      decodePromotionUriComponent(rawValue.replaceAll('+', ' ')),
+    ] as const;
+  });
+}
 
 function assertSafePromotionUri(uri: string): void {
   let parsed: URL;
@@ -660,10 +672,8 @@ function assertSafePromotionUri(uri: string): void {
     return;
   }
   const fragment = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : '';
+  const params = [...decodePromotionUriParams(parsed.search.slice(1)), ...decodePromotionUriParams(fragment)];
   const decodedFragment = decodePromotionUriComponent(fragment);
-  const fragmentParams = new URLSearchParams(decodedFragment);
-  const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()]
-    .map(([key, entryValue]) => [decodePromotionUriComponent(key), decodePromotionUriComponent(entryValue)] as const);
   if (
     parsed.username
     || parsed.password

@@ -8662,9 +8662,8 @@ function boundedSourceId(value, label) {
       throw new Error(`Research-to-Work ${label} must be a valid HTTP(S) URL`);
     }
     const fragment = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : "";
+    const params = [...decodeUriParams(parsed.search.slice(1)), ...decodeUriParams(fragment)];
     const decodedFragment = decodeUriComponentBounded(fragment);
-    const fragmentParams = new URLSearchParams(decodedFragment);
-    const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()].map(([key, entryValue]) => [decodeUriComponentBounded(key), decodeUriComponentBounded(entryValue)]);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password || params.some(([key, entryValue]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(entryValue) || containsSensitiveSelectionValue(`${key}=${entryValue}`)) || containsSensitiveSelectionValue(decodedFragment)) {
       throw new Error(`Research-to-Work ${label} must be a credential-free HTTP(S) URL`);
     }
@@ -8696,6 +8695,19 @@ function decodeUriComponentBounded(value) {
   if (current.includes("%"))
     throw new Error("Research-to-Work source URL percent encoding is too deeply nested");
   return current;
+}
+function decodeUriParams(raw) {
+  if (!raw)
+    return [];
+  return raw.split("&").map((part) => {
+    const separator = part.indexOf("=");
+    const rawKey = separator < 0 ? part : part.slice(0, separator);
+    const rawValue = separator < 0 ? "" : part.slice(separator + 1);
+    return [
+      decodeUriComponentBounded(rawKey.replaceAll("+", " ")),
+      decodeUriComponentBounded(rawValue.replaceAll("+", " "))
+    ];
+  });
 }
 function assertSourceDescriptor(canonicalSourceId, source, inputType) {
   if (source.inputType !== void 0 && (typeof source.inputType !== "string" || source.inputType.trim() !== inputType)) {
@@ -22287,6 +22299,19 @@ function decodePromotionUriComponent(value) {
     throw badRequest("title URI encoding is too deeply nested");
   return current;
 }
+function decodePromotionUriParams(raw) {
+  if (!raw)
+    return [];
+  return raw.split("&").map((part) => {
+    const separator = part.indexOf("=");
+    const rawKey = separator < 0 ? part : part.slice(0, separator);
+    const rawValue = separator < 0 ? "" : part.slice(separator + 1);
+    return [
+      decodePromotionUriComponent(rawKey.replaceAll("+", " ")),
+      decodePromotionUriComponent(rawValue.replaceAll("+", " "))
+    ];
+  });
+}
 function assertSafePromotionUri(uri) {
   let parsed;
   try {
@@ -22295,9 +22320,8 @@ function assertSafePromotionUri(uri) {
     return;
   }
   const fragment = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : "";
+  const params = [...decodePromotionUriParams(parsed.search.slice(1)), ...decodePromotionUriParams(fragment)];
   const decodedFragment = decodePromotionUriComponent(fragment);
-  const fragmentParams = new URLSearchParams(decodedFragment);
-  const params = [...parsed.searchParams.entries(), ...fragmentParams.entries()].map(([key, entryValue]) => [decodePromotionUriComponent(key), decodePromotionUriComponent(entryValue)]);
   if (parsed.username || parsed.password || params.some(([key, entryValue]) => isSensitivePromotionQueryKey(key) || containsSensitivePromotionValue(entryValue) || containsSensitivePromotionValue(`${key}=${entryValue}`)) || containsSensitivePromotionValue(decodedFragment)) {
     throw badRequest("title must not contain credential-bearing URLs");
   }

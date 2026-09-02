@@ -417,10 +417,11 @@ test('start rejects credential-bearing URL queries and conflicting source descri
       'https://example.com/callback#state=Bearer%2520abc123',
       'https://example.com/callback#state=token%253Dsecret',
       'https://example.com/callback#state=eyJabcdefgh%252Eijklmnop%252Eqrstuvwx',
+      'https://example.com/callback?state=hello%25252520world',
     ]) {
       await assert.rejects(
         () => coordinator.start(startInput({ sourceId })),
-        /credential-free/u,
+        /credential-free|too deeply nested|malformed percent/u,
       );
     }
     assert.equal(catalog.calls.length, 0);
