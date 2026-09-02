@@ -147,6 +147,18 @@ test('receipt store rejects canonical and fallback flow IDs sharing one path', (
       () => store.write({ ...canonical, flowId: 'collision' }),
       /flow ID cannot change/u,
     );
+    assert.throws(
+      () => store.read('collision'),
+      /requested flow ID/u,
+    );
+    assert.throws(
+      () => store.update('collision', canonical.stage, (current) => current),
+      /requested flow ID/u,
+    );
+    assert.throws(
+      () => store.remove?.('collision', canonical.inputFingerprint),
+      /requested flow ID/u,
+    );
     assert.equal(store.read(canonical.flowId)?.flowId, canonical.flowId);
   } finally {
     rmSync(vault, { recursive: true, force: true });
@@ -163,6 +175,15 @@ test('receipt alias markers recover an interrupted provisional-to-canonical rena
       stage: 'awaiting_decision',
     });
     store.write(provisional);
+    assert.throws(
+      () => store.prepareAlias?.(provisional.flowId, provisional.inputFingerprint, provisional.flowId, provisional.inputFingerprint),
+      /own flow ID/u,
+    );
+    assert.throws(
+      () => store.prepareAlias?.(provisional.flowId, provisional.inputFingerprint, 'canonical', canonical.inputFingerprint),
+      /target flow ID must be canonical/u,
+    );
+    assert.equal(store.read(provisional.flowId)?.flowId, provisional.flowId);
     store.prepareAlias?.(provisional.flowId, provisional.inputFingerprint, canonical.flowId, canonical.inputFingerprint);
     assert.equal(store.recoverAlias?.(provisional.flowId, provisional.inputFingerprint), undefined);
     assert.equal(store.read(provisional.flowId)?.stage, 'failed');
@@ -704,6 +725,9 @@ test('start rejects sensitive query selection before receipt or staged-input per
     });
     const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha'));
     const dangerousSelections = [
+      { 'apiToken ': 'secret' },
+      { ' apiToken': 'secret' },
+      { 'zz.apiToken ': 'secret' },
       { apiKey: 'super-secret-canary' },
       { apiToken: 'secret' },
       { accessKey: 'AKIA1234567890ABCD' },
@@ -727,6 +751,11 @@ test('start rejects sensitive query selection before receipt or staged-input per
       { mode: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature12345' },
       { mode: 'githubToken=secret' },
       { mode: 'openaiApiKey=secret' },
+      { mode: 'providerApiKey=secret' },
+      { mode: 'provider_token=secret' },
+      { mode: 'foo.apiToken=secret' },
+      { mode: '"apiToken":"secret"' },
+      { mode: '--api-key=secret' },
       { mode: 'privateKey=secret' },
       { mode: 'AWS_ACCESS_KEY_ID=secret' },
       { mode: 'jwt=secret' },

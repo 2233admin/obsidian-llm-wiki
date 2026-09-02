@@ -168,6 +168,7 @@ const RECEIPT_ROOT = '01-Projects';
 const RECEIPT_NAMESPACE = 'research-to-work';
 const SCHEMA_VERSION = 'research-to-work/v1' as const;
 const SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(?:api[-_]?key|api[-_]?token|api[-_]?secret|access[-_]?key(?:id)?|access[-_]?token|refresh[-_]?token|auth(?:entication|orization)?[-_]?token|authorization[-_]?header|bearer[-_]?token|client[-_]?secret|aws[-_]?(?:secret[-_]?access[-_]?key|access[-_]?key[-_]?id)|session[-_]?token|oauth[-_]?token|secret(?:name|value|key)?|token(?:name|value)?|jwt|headers?|password|passwd|authorization|cookie|credentials?|private[-_]?key|db[-_]?password|github[-_]?token|openai[-_]?api[-_]?key|signing[-_]?key|encryption[-_]?key|npm[-_]?token|basic[-_]?auth)(?:$|[-_.])/iu;
+const SENSITIVE_SELECTION_COMPOUND_RE = /(?:apikey|apitoken|apisecret|accesskey|accesstoken|refreshtoken|authtoken|authorizationheader|bearertoken|clientsecret|awssecretaccesskey|awsaccesskeyid|awssessiontoken|sessiontoken|oauthtoken|secret(?:name|value|key)?|token(?:name|value)?|jwt|headers?|password|passwd|authorization|cookie|credentials?|privatekey|dbpassword|githubtoken|openaikey|openaapikey|signingkey|encryptionkey|npmtoken|basicauth)/iu;
 const PROJECT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/u;
 const SAFE_FLOW_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -198,7 +199,9 @@ export function createResearchToWorkReceiptStore(
     read(flowId) {
       const path = receiptPath(vaultPath, projectSlug, flowId);
       if (!existsSync(path)) return undefined;
-      return parseReceipt(JSON.parse(readFileSync(path, 'utf8')) as unknown, canonicalProjectId);
+      const current = parseReceipt(JSON.parse(readFileSync(path, 'utf8')) as unknown, canonicalProjectId);
+      assertRequestedFlowIdentity(current, flowId);
+      return current;
     },
 
     write(receipt) {
@@ -223,6 +226,7 @@ export function createResearchToWorkReceiptStore(
         const current = existsSync(path)
           ? parseReceipt(JSON.parse(readFileSync(path, 'utf8')) as unknown, canonicalProjectId)
           : undefined;
+        if (current) assertRequestedFlowIdentity(current, flowId);
         if (!current) throw new Error(`Research-to-Work receipt not found: ${flowId}`);
         if (current.stage !== expectedStage) {
           throw new Error(
@@ -243,6 +247,7 @@ export function createResearchToWorkReceiptStore(
       return withReceiptLock(`${path}.flow`, () => {
         if (!existsSync(path)) return false;
         const current = parseReceipt(JSON.parse(readFileSync(path, 'utf8')) as unknown, canonicalProjectId);
+        assertRequestedFlowIdentity(current, flowId);
         if (current.inputFingerprint !== expectedInputFingerprint
           || (current.stage !== 'awaiting_decision' && !(current.stage === 'failed' && current.failedStage === 'awaiting_decision'))) return false;
         rmSync(path, { force: true });
@@ -251,16 +256,29 @@ export function createResearchToWorkReceiptStore(
       });
     },
     prepareAlias(flowId, expectedInputFingerprint, targetFlowId, targetInputFingerprint) {
+      if (flowId === targetFlowId) throw new Error('Research-to-Work alias cannot target its own flow ID');
+      const targetSegment = flowFileSegment(targetFlowId, projectSlug);
+      if (targetFlowId !== `${RECEIPT_NAMESPACE}/${projectSlug}/${targetSegment}`) {
+        throw new Error('Research-to-Work alias target flow ID must be canonical');
+      }
+      const canonicalTargetInputFingerprint = boundedRequiredString(targetInputFingerprint, 'alias target fingerprint');
       const sourcePath = receiptPath(vaultPath, projectSlug, flowId);
       const markerPath = `${sourcePath}.alias.json`;
       withReceiptLock(`${sourcePath}.flow`, () => {
         const current = existsSync(sourcePath)
           ? parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId)
           : undefined;
-        if (!current || current.inputFingerprint !== expectedInputFingerprint || current.stage !== 'awaiting_decision') {
+        if (!current || current.flowId !== flowId || current.inputFingerprint !== expectedInputFingerprint || current.stage !== 'awaiting_decision') {
           throw new Error('Research-to-Work provisional receipt changed; alias reconciliation is rejected');
         }
-        atomicJson(markerPath, { flowId, expectedInputFingerprint, targetFlowId, targetInputFingerprint });
+        const targetPath = receiptPath(vaultPath, projectSlug, targetFlowId);
+        if (existsSync(targetPath)) {
+          const target = parseReceipt(JSON.parse(readFileSync(targetPath, 'utf8')) as unknown, canonicalProjectId);
+          if (target.flowId !== targetFlowId || target.inputFingerprint !== canonicalTargetInputFingerprint) {
+            throw new Error('Research-to-Work alias target identity is invalid');
+          }
+        }
+        atomicJson(markerPath, { flowId, expectedInputFingerprint, targetFlowId, targetInputFingerprint: canonicalTargetInputFingerprint });
       });
     },
     recoverAlias(flowId, expectedInputFingerprint) {
@@ -275,6 +293,7 @@ export function createResearchToWorkReceiptStore(
           throw new Error('Research-to-Work alias marker is malformed');
         }
         if (marker.flowId !== flowId || marker.expectedInputFingerprint !== expectedInputFingerprint
+          || marker.targetFlowId === flowId
           || typeof marker.targetFlowId !== 'string' || typeof marker.targetInputFingerprint !== 'string') {
           throw new Error('Research-to-Work alias marker identity is invalid');
         }
@@ -282,7 +301,7 @@ export function createResearchToWorkReceiptStore(
         if (!existsSync(targetPath)) {
           if (existsSync(sourcePath)) {
             const source = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
-            if (source.inputFingerprint !== expectedInputFingerprint
+            if (source.flowId !== flowId || source.inputFingerprint !== expectedInputFingerprint
               || (source.stage !== 'awaiting_decision' && !(source.stage === 'failed' && source.failedStage === 'awaiting_decision'))) {
               throw new Error('Research-to-Work provisional receipt changed; reconciliation is rejected');
             }
@@ -303,12 +322,12 @@ export function createResearchToWorkReceiptStore(
           return undefined;
         }
         const target = parseReceipt(JSON.parse(readFileSync(targetPath, 'utf8')) as unknown, canonicalProjectId);
-        if (target.inputFingerprint !== marker.targetInputFingerprint) {
+        if (target.flowId !== marker.targetFlowId || target.inputFingerprint !== marker.targetInputFingerprint) {
           throw new Error('Research-to-Work alias target changed; reconciliation is rejected');
         }
         if (existsSync(sourcePath)) {
           const source = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
-          if (source.inputFingerprint !== expectedInputFingerprint
+          if (source.flowId !== flowId || source.inputFingerprint !== expectedInputFingerprint
             || (source.stage !== 'awaiting_decision' && !(source.stage === 'failed' && source.failedStage === 'awaiting_decision'))) {
             throw new Error('Research-to-Work provisional receipt changed; reconciliation is rejected');
           }
@@ -330,6 +349,10 @@ export function createResearchToWorkReceiptStore(
       const path = `${receiptPath(vaultPath, projectSlug, flowId)}.${stage}.input.json`;
       const sourcePath = receiptPath(vaultPath, projectSlug, flowId);
       withReceiptLock(`${sourcePath}.flow`, () => {
+        if (existsSync(sourcePath)) {
+          const current = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
+          assertRequestedFlowIdentity(current, flowId);
+        }
         if (existsSync(`${sourcePath}.alias.json`)) throw new Error('Research-to-Work alias reconciliation is in progress');
         withReceiptLock(path, () => atomicJson(path, value));
       });
@@ -337,6 +360,11 @@ export function createResearchToWorkReceiptStore(
     },
     readStageInput(flowId, stage) {
       const path = `${receiptPath(vaultPath, projectSlug, flowId)}.${stage}.input.json`;
+      const sourcePath = receiptPath(vaultPath, projectSlug, flowId);
+      if (existsSync(sourcePath)) {
+        const current = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
+        assertRequestedFlowIdentity(current, flowId);
+      }
       if (!existsSync(path)) return undefined;
       try {
         const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
@@ -348,7 +376,13 @@ export function createResearchToWorkReceiptStore(
     clearStageInput(flowId, stage) {
       const path = `${receiptPath(vaultPath, projectSlug, flowId)}.${stage}.input.json`;
       const sourcePath = receiptPath(vaultPath, projectSlug, flowId);
-      withReceiptLock(`${sourcePath}.flow`, () => rmSync(path, { force: true }));
+      withReceiptLock(`${sourcePath}.flow`, () => {
+        if (existsSync(sourcePath)) {
+          const current = parseReceipt(JSON.parse(readFileSync(sourcePath, 'utf8')) as unknown, canonicalProjectId);
+          assertRequestedFlowIdentity(current, flowId);
+        }
+        rmSync(path, { force: true });
+      });
     },
   };
 }
@@ -460,10 +494,12 @@ function assertSafeSelection(value: unknown, path = 'selection'): void {
     return;
   }
   for (const [key, item] of Object.entries(value)) {
-    if (SENSITIVE_SELECTION_KEY_RE.test(key)) {
-      throw new Error(`Research-to-Work selection contains a sensitive key: ${key}`);
+    const normalizedKey = key.normalize('NFKC').trim();
+    const compactKey = normalizedKey.replace(/[^A-Za-z0-9]/gu, '');
+    if (SENSITIVE_SELECTION_KEY_RE.test(normalizedKey) || SENSITIVE_SELECTION_COMPOUND_RE.test(compactKey)) {
+      throw new Error(`Research-to-Work selection contains a sensitive key: ${normalizedKey}`);
     }
-    assertSafeSelection(item, `${path}.${key}`);
+    assertSafeSelection(item, `${path}.${normalizedKey}`);
   }
 }
 function containsSensitiveSelectionValue(value: string): boolean {
@@ -474,7 +510,8 @@ function containsSensitiveSelectionValue(value: string): boolean {
     || /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/u.test(value)
     || /\b(?:sk|gh[pousr]|github_pat|npm|pypi)[-_][A-Za-z0-9_-]{8,}\b/u.test(value)
     || /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/u.test(value)
-    || /\bAIza[0-9A-Za-z_-]{20,}\b/u.test(value);
+    || /\bAIza[0-9A-Za-z_-]{20,}\b/u.test(value)
+    || /(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|sessiontoken|oauthtoken|password|passwd|secret|token|authorization|cookie|credentials?|privatekey|githubtoken|openaapikey|jwt|basicauth)[:=][A-Za-z0-9._~+/-]+/iu.test(value.replace(/[^A-Za-z0-9:=]/gu, ''));
 }
 function canonicalSelectionJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalSelectionJson).join(',')}]`;
@@ -594,6 +631,11 @@ function parseReceipt(value: unknown, canonicalProjectId: string): ResearchToWor
   const candidate = value as ResearchToWorkFlowReceipt;
   const projectSlug = canonicalProjectId.slice('project/'.length);
   return normalizeReceipt(candidate, canonicalProjectId, projectSlug);
+}
+function assertRequestedFlowIdentity(current: ResearchToWorkFlowReceipt, requestedFlowId: string): void {
+  if (current.flowId !== requestedFlowId) {
+    throw new Error('Research-to-Work requested flow ID does not match the receipt identity');
+  }
 }
 
 function assertSameIdentity(current: ResearchToWorkFlowReceipt, next: ResearchToWorkFlowReceipt): void {
