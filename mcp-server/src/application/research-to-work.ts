@@ -43,7 +43,7 @@ export interface ResearchToWorkFlowReceipt {
   promotedKnowledgePath?: string;
   promotionFingerprint?: string;
   promotionReviewer?: string;
-  promotionTitle?: string;
+  promotionTitleFingerprint?: string;
   promotionSlug?: string;
   leaveReceiptFingerprint?: string;
   verificationFingerprint?: string;
@@ -290,13 +290,13 @@ function normalizeReceipt(
     updatedAt: boundedRequiredString(value.updatedAt, 'updatedAt'),
   };
 
-  for (const field of ['sourceRevision', 'ingestRunId', 'workItemId', 'workRunId', 'agentId', 'promotionSlug'] as const) {
+  for (const field of ['sourceRevision', 'ingestRunId', 'workItemId', 'workRunId', 'agentId'] as const) {
     const item = value[field];
     if (item !== undefined) bounded[field] = field === 'sourceRevision'
       ? boundedRequiredString(item, field)
       : boundedRequiredId(item, field);
   }
-  for (const field of ['queryFingerprint', 'draftContentHash', 'promotionFingerprint', 'promotionReviewer', 'promotionTitle', 'leaveReceiptFingerprint', 'verificationFingerprint', 'lastOperation', 'nextAction'] as const) {
+  for (const field of ['queryFingerprint', 'draftContentHash', 'promotionFingerprint', 'promotionReviewer', 'promotionTitleFingerprint', 'promotionSlug', 'leaveReceiptFingerprint', 'verificationFingerprint', 'lastOperation', 'nextAction'] as const) {
     const item = value[field];
     if (item !== undefined) bounded[field] = boundedText(item, field, MAX_FIELD_LENGTH);
   }
@@ -410,6 +410,12 @@ export function createResearchToWorkCoordinator(
   receiptStore: ResearchToWorkFlowReceiptStore,
 ): ResearchToWorkCoordinator {
   const invoke = (operation: string, params: Record<string, unknown>) => catalog.invoke(operation, params);
+  type PendingVerification = {
+    summary: string;
+    evidence: string[];
+    knowledge: Record<string, unknown>;
+  };
+  const pendingVerifications = new Map<string, PendingVerification>();
   const replay = (receipt: ResearchToWorkFlowReceipt): ResearchToWorkResult => ({
     flowId: receipt.flowId,
     stage: receipt.stage,
@@ -646,12 +652,17 @@ export function createResearchToWorkCoordinator(
     const awaiting = requireReceipt(flowId, 'awaiting_verification');
     if (!awaiting.workItemId || !awaiting.workRunId || !awaiting.agentId) throw new Error('Research-to-Work Work Run provenance is incomplete');
     const resumeMode = input.resume === true;
-    const evidence = resumeMode ? [...awaiting.citations] : explicitEvidence(input.evidence);
-    const summary = resumeMode ? 'Verification was previously submitted; see cited evidence.' : requiredInputText(input.summary, 'verification summary');
+    const pending = resumeMode ? pendingVerifications.get(flowId) : undefined;
+    if (resumeMode && !pending) {
+      throw new Error('Original verification input is unavailable; provide verify summary and evidence again');
+    }
+    const evidence = pending ? [...pending.evidence] : explicitEvidence(input.evidence);
+    const summary = pending ? pending.summary : requiredInputText(input.summary, 'verification summary');
     const verificationFingerprint = fingerprintRecoveryValue({ summary, evidence });
     if (!resumeMode && awaiting.verificationFingerprint && awaiting.verificationFingerprint !== verificationFingerprint) {
       throw new Error('Verification fingerprint is stale');
     }
+    let knowledge = pending?.knowledge ?? (input.knowledge ? asRecord(input.knowledge) : {});
     try {
       const stored = receiptStore.update(flowId, 'awaiting_verification', (item) => ({
         ...item,
@@ -698,18 +709,24 @@ export function createResearchToWorkCoordinator(
           throw new Error('Work Run leave outcome-unknown; inspect before retrying');
         }
         const leaveReceipt = leaveResult.receipt === undefined ? {} : asRecord(leaveResult.receipt);
-        const leaveReceiptFingerprint = typeof leaveReceipt.fingerprint === 'string'
-          ? boundedText(leaveReceipt.fingerprint, 'leave receipt fingerprint', 256)
-          : output.fingerprint;
+        const leaveReceiptFingerprint = typeof route.fingerprint === 'string'
+          ? boundedText(route.fingerprint, 'leave receipt fingerprint', 256)
+          : typeof leaveReceipt.fingerprint === 'string'
+            ? boundedText(leaveReceipt.fingerprint, 'leave receipt fingerprint', 256)
+            : output.fingerprint;
         receiptStore.update(flowId, 'awaiting_verification', (item) => ({
           ...item,
           leaveReceiptFingerprint,
           lastOperation: 'workflow.agent.leave',
           updatedAt: new Date().toISOString(),
         }));
+        if (pendingVerifications.size >= 64) {
+          const oldest = pendingVerifications.keys().next().value;
+          if (typeof oldest === 'string') pendingVerifications.delete(oldest);
+        }
+        pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge: boundedKnowledge(knowledge) });
       }
       const latest = receiptStore.read(flowId)!;
-      const knowledge = input.knowledge ? asRecord(input.knowledge) : {};
       const recordId = `research-to-work-${latest.flowId.split('/').at(-1)!}`;
       const saved = asRecord(await invoke('memory.research.record.save', {
         project: latest.projectId,
@@ -732,6 +749,7 @@ export function createResearchToWorkCoordinator(
         stage: 'awaiting_promotion',
         updatedAt: new Date().toISOString(),
       }));
+      pendingVerifications.delete(flowId);
       return result(updated, leaveResult ? { leave: leaveResult, draft: saved } : { draft: saved });
     } catch (error) {
       return fail(flowId, 'awaiting_verification', error);
@@ -748,13 +766,13 @@ export function createResearchToWorkCoordinator(
     const title = requiredInputText(input.title, 'promotion title');
     const slug = requiredInputText(input.slug, 'promotion slug');
     if (awaiting.promotionReviewer && awaiting.promotionReviewer !== input.reviewer) throw new Error('Promotion reviewer replay input changed');
-    if (awaiting.promotionTitle && awaiting.promotionTitle !== title) throw new Error('Promotion title replay input changed');
+    if (awaiting.promotionTitleFingerprint && awaiting.promotionTitleFingerprint !== sha256(title)) throw new Error('Promotion title replay input changed');
     if (awaiting.promotionSlug && awaiting.promotionSlug !== slug) throw new Error('Promotion slug replay input changed');
     try {
       const prepared = receiptStore.update(flowId, 'awaiting_promotion', (item) => ({
         ...item,
         promotionReviewer: input.reviewer,
-        promotionTitle: title,
+        promotionTitleFingerprint: sha256(title),
         promotionSlug: slug,
         updatedAt: new Date().toISOString(),
       }));
@@ -817,20 +835,7 @@ export function createResearchToWorkCoordinator(
     ) {
       return verify(flowId, { agent: current.agentId, summary: '', evidence: [], resume: true });
     }
-    if (
-      current.stage === 'awaiting_promotion'
-      && current.promotionReviewer
-      && current.promotionTitle
-      && current.promotionSlug
-      && current.draftContentHash
-    ) {
-      return promote(flowId, {
-        reviewer: current.promotionReviewer,
-        title: current.promotionTitle,
-        slug: current.promotionSlug,
-        expectedContentHash: current.draftContentHash,
-      });
-    }
+    if (current.stage === 'awaiting_promotion') return inspect(flowId);
     return inspect(flowId);
   };
 
@@ -880,6 +885,15 @@ function explicitEvidence(value: unknown): string[] {
   return value.map((item) => item.trim()).slice(0, MAX_CITATIONS);
 }
 
+function boundedKnowledge(value: Record<string, unknown>): Record<string, unknown> {
+  const bounded: Record<string, unknown> = {};
+  for (const field of ['title', 'summary', 'body', 'decision'] as const) {
+    if (typeof value[field] === 'string') bounded[field] = boundedText(value[field], `knowledge ${field}`, MAX_FIELD_LENGTH);
+  }
+  if (Array.isArray(value.uncertainties)) bounded.uncertainties = boundedList(value.uncertainties, MAX_CITATIONS, 'knowledge uncertainties');
+  return bounded;
+}
+
 function citationPaths(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.map((item) => {
@@ -890,17 +904,20 @@ function citationPaths(value: unknown): string[] {
 }
 function evidencePathFromReceipts(sourceId: string, value: unknown): string | undefined {
   if (!Array.isArray(value)) return undefined;
+  const eligible: Array<{ operation: string; digest: string }> = [];
   for (const item of value) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const receipt = item as Record<string, unknown>;
+    const operation = typeof receipt.operation === 'string' ? receipt.operation : '';
+    if (operation !== 'materialize' && operation !== 'derive') continue;
     const digests = Array.isArray(receipt.outputDigests) ? receipt.outputDigests : [];
     const digest = digests.find((candidate): candidate is string => typeof candidate === 'string' && candidate.startsWith('sha256:'));
-    if (typeof digest === 'string') {
-      const safeSource = sourceId.replace(/[^A-Za-z0-9._-]/gu, '-');
-      return `00-Inbox/Evidence/${safeSource}-${digest.slice('sha256:'.length, 'sha256:'.length + 12)}.md`;
-    }
+    if (digest) eligible.push({ operation, digest });
   }
-  return undefined;
+  const selected = eligible.find((item) => item.operation === 'materialize') ?? eligible.find((item) => item.operation === 'derive');
+  if (!selected) return undefined;
+  const safeSource = sourceId.replace(/[^A-Za-z0-9._-]/gu, '-');
+  return `00-Inbox/Evidence/${safeSource}-${selected.digest.slice('sha256:'.length, 'sha256:'.length + 12)}.md`;
 }
 
 function hasEvidenceCitation(citations: string[], evidencePath: string): boolean {

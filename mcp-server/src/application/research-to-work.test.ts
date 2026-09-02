@@ -288,7 +288,7 @@ test('coordinator preserves capture-before-issue and verifies output class befor
       if (operation === 'workflow.agent.start') return { workRunId: 'work-run/run-1', workItemId: 'project/alpha/issue/implement', runPath: '01-Projects/alpha/runs/run-1', path: '10-Projects/alpha/agents/codex/lifetime.md' };
       if (operation === 'workflow.agent.leave') {
         validateWorkflowAgentLeaveRequestV2(params);
-        return { ok: true, outputRoute: { state: 'accepted' }, workRunId: 'work-run/run-1' };
+        return { ok: true, outputRoute: { state: 'accepted', fingerprint: 'sha256:leave-route' }, workRunId: 'work-run/run-1' };
       }
       if (operation === 'memory.research.record.save') return { path: '10-Projects/alpha/agents/codex/research/records/flow.json', record: { contentHash: 'sha256:draft' } };
       throw new Error(`unexpected operation ${operation}: ${JSON.stringify(params)}`);
@@ -325,6 +325,7 @@ test('coordinator preserves capture-before-issue and verifies output class befor
       'work-state-transition',
     );
     assert.equal(catalog.calls.at(-1)?.operation, 'memory.research.record.save');
+    assert.equal(verified.receipt.leaveReceiptFingerprint, 'sha256:leave-route');
     assert.equal(verified.stage, 'awaiting_promotion');
   } finally {
     rmSync(vault, { recursive: true, force: true });
@@ -379,12 +380,15 @@ test('coordinator promote rejects stale drafts and non-person reviewers before o
     });
     assert.equal(promoted.stage, 'promoted');
     assert.deepEqual(catalog.calls.map((call) => call.operation), ['memory.project.knowledge.promote']);
+    const serializedReceipt = JSON.stringify(store.read(flowId));
+    assert.equal(serializedReceipt.includes('Acceptance result'), false);
+    assert.equal(typeof store.read(flowId)?.promotionTitleFingerprint, 'string');
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
 });
 
-test('resume dispatches the first incomplete manual-work and promotion stages', async () => {
+test('resume dispatches the first incomplete manual-work stage and inspects promotion awaiting title input', async () => {
   const vault = mkdtempSync(join(tmpdir(), 'research-to-work-resume-'));
   try {
     const store = createResearchToWorkReceiptStore(vault, 'alpha');
@@ -419,13 +423,13 @@ test('resume dispatches the first incomplete manual-work and promotion stages', 
       researchDraftPath: '10-Projects/alpha/agents/codex/research/records/draft.json',
       draftContentHash: 'sha256:draft',
       promotionReviewer: 'person:curry',
-      promotionTitle: 'Acceptance result',
       promotionSlug: 'acceptance-result',
       citations: ['00-Inbox/Evidence/source-1.md#L1'],
     }));
     const promotion = await coordinator.resume(promotionFlow);
-    assert.equal(promotion.stage, 'promoted');
-    assert.equal(catalog.calls.at(-1)?.operation, 'memory.project.knowledge.promote');
+    assert.equal(promotion.stage, 'awaiting_promotion');
+    assert.equal(catalog.calls.some((call) => call.operation === 'memory.project.knowledge.promote'), false);
+    assert.equal(JSON.stringify(promotion.receipt).includes('Acceptance result'), false);
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
@@ -445,10 +449,12 @@ test('verify resume saves only a missing draft after a receipted leave', async (
       evidencePath: '00-Inbox/Evidence/source-1.md',
       citations: ['00-Inbox/Evidence/source-1.md#L1'],
     }));
+    const saveParams: Record<string, unknown>[] = [];
     let saves = 0;
-    const catalog = fakeCatalog((operation) => {
+    const catalog = fakeCatalog((operation, params) => {
       if (operation === 'workflow.agent.leave') return { ok: true, outputRoute: { state: 'accepted' } };
       if (operation === 'memory.research.record.save') {
+        saveParams.push(params);
         saves += 1;
         if (saves === 1) throw new Error('draft persistence interrupted');
         return { path: '10-Projects/alpha/agents/codex/research/records/draft.json', record: { contentHash: 'sha256:draft' } };
@@ -464,6 +470,7 @@ test('verify resume saves only a missing draft after a receipted leave', async (
     assert.equal(store.read(flowId)?.leaveReceiptFingerprint?.startsWith('sha256:'), true);
     const resumed = await coordinator.resume(flowId);
     assert.equal(resumed.stage, 'awaiting_promotion');
+    assert.deepEqual(saveParams[0]?.observations, saveParams[1]?.observations);
     assert.equal(catalog.calls.filter((call) => call.operation === 'workflow.agent.leave').length, 1);
     assert.equal(saves, 2);
     const serialized = JSON.stringify(store.read(flowId));
@@ -484,16 +491,24 @@ test('start derives Evidence provenance from replay receipts and returns an exac
       if (operation === 'source.ingest.plan') return { planId: 'plan-1', sourceId: 'source-1', sourceVersion: 'sha256:source-version', status: 'ready' };
       if (operation === 'source.ingest.run') return {
         run: { runId: 'run-1', sourceId: 'source-1', state: 'succeeded' },
-        receipts: [{ operation: 'materialize', outputDigests: ['sha256:abcdef1234567890'] }],
+        receipts: [
+          { operation: 'capture', outputDigests: ['sha256:capture000000'] },
+          { operation: 'derive', outputDigests: ['sha256:derive000000'] },
+          { operation: 'materialize', outputDigests: ['sha256:feedface123456789'] },
+        ],
       };
       if (operation === 'source.ingest.verify') return {
         verified: true,
         run: { runId: 'run-1', sourceId: 'source-1', state: 'succeeded' },
-        receipts: [{ operation: 'materialize', outputDigests: ['sha256:abcdef1234567890'] }],
+        receipts: [
+          { operation: 'capture', outputDigests: ['sha256:capture000000'] },
+          { operation: 'derive', outputDigests: ['sha256:derive000000'] },
+          { operation: 'materialize', outputDigests: ['sha256:feedface123456789'] },
+        ],
       };
       if (operation === 'query.answer') return {
         trace: { fingerprint: 'sha256:query' },
-        citations: [{ path: '00-Inbox/Evidence/source-1-abcdef123456.md#L1' }],
+        citations: [{ path: '00-Inbox/Evidence/source-1-feedface1234.md#L1' }],
       };
       throw new Error(`unexpected operation ${operation}`);
     });
@@ -501,7 +516,7 @@ test('start derives Evidence provenance from replay receipts and returns an exac
     const input = startInput({ sourceRevision: 'sha256:source-version' });
     const first = await createResearchToWorkCoordinator(catalog, receiptStore).start(input);
     calls.push(...catalog.calls);
-    assert.equal(first.receipt.evidencePath, '00-Inbox/Evidence/source-1-abcdef123456.md');
+    assert.equal(first.receipt.evidencePath, '00-Inbox/Evidence/source-1-feedface1234.md');
     const second = await createResearchToWorkCoordinator(catalog, receiptStore).start(input);
     assert.equal(second.idempotentReplay, true);
     assert.deepEqual(catalog.calls, calls);
