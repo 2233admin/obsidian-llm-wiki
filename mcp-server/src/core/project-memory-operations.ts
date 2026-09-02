@@ -618,11 +618,29 @@ function promotionTitle(value: unknown): string {
   return title;
 }
 
+function isSensitivePromotionQueryKey(value: string): boolean {
+  const compact = value.normalize('NFKC').trim().toLowerCase().replace(/[^a-z0-9]/gu, '');
+  return /^(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|session(?:id|token)?|oauth(?:token|code)?|auth(?:entication|orization)?|bearer|password|passwd|secret|token|jwt|cookie|credential|privatekey|signature|sig)$/u.test(compact);
+}
+
+function assertSafePromotionUri(uri: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    return;
+  }
+  if (parsed.username || parsed.password || [...parsed.searchParams.keys()].some(isSensitivePromotionQueryKey)) {
+    throw badRequest('title must not contain credential-bearing URLs');
+  }
+}
+
 function redactPromotionText(value: string): string {
   const protectedUris: string[] = [];
   let sanitized = value.replace(
     /https?:\/\/[^\s"'`),}]+/giu,
     (uri: string) => {
+      assertSafePromotionUri(uri);
       const index = protectedUris.push(uri) - 1;
       return `\u0000PROMOTION_URI_${index}\u0000`;
     },
@@ -670,6 +688,7 @@ function promotionCitations(value: unknown): string[] {
   return value.map((item, index) => {
     if (typeof item !== 'string') throw badRequest(`citations[${index}] must be a string`);
     const citation = item.trim();
+    const target = citation.split('#', 1)[0] ?? '';
     if (
       !citation
       || citation.length > MAX_PROMOTION_CITATION_LENGTH
@@ -677,8 +696,9 @@ function promotionCitations(value: unknown): string[] {
       || citation.startsWith('/')
       || citation.startsWith('\\\\')
       || /^[A-Za-z]:[\\/]/u.test(citation)
+      || /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(target)
       || /^file:/iu.test(citation)
-      || citation.split(/[\\/]/u).some((part) => part === '.' || part === '..')
+      || target.split(/[\\/]/u).some((part) => !part || part === '.' || part === '..')
     ) {
       throw badRequest(`citations[${index}] must be a safe citation target`);
     }

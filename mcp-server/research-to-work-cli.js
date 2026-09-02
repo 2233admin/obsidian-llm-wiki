@@ -8661,7 +8661,7 @@ function boundedSourceId(value, label) {
     } catch {
       throw new Error(`Research-to-Work ${label} must be a valid HTTP(S) URL`);
     }
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password || [...parsed.searchParams.entries()].some(([key, value2]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(value2))) {
       throw new Error(`Research-to-Work ${label} must be a credential-free HTTP(S) URL`);
     }
     const canonical2 = parsed.toString();
@@ -8671,6 +8671,28 @@ function boundedSourceId(value, label) {
     return canonical2;
   }
   return boundedRequiredId(normalized2, label);
+}
+function isSensitiveUrlQueryKey(value) {
+  const compact = value.normalize("NFKC").trim().toLowerCase().replace(/[^a-z0-9]/gu, "");
+  return /^(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|session(?:id|token)?|oauth(?:token|code)?|auth(?:entication|orization)?|bearer|password|passwd|secret|token|jwt|cookie|credential|privatekey|signature|sig)$/u.test(compact);
+}
+function assertSourceDescriptor(canonicalSourceId, source, inputType) {
+  if (source.inputType !== void 0 && (typeof source.inputType !== "string" || source.inputType.trim() !== inputType)) {
+    throw new Error("Research-to-Work source descriptor inputType conflicts with source ID");
+  }
+  if (source.input === void 0)
+    return;
+  if (typeof source.input !== "string" || !source.input.trim()) {
+    throw new Error("Research-to-Work source descriptor input must be a non-empty string");
+  }
+  const descriptorInput = source.input.trim();
+  const descriptorType = /^https?:\/\//iu.test(descriptorInput) ? "url" : "vaultPath";
+  if (descriptorType !== inputType) {
+    throw new Error("Research-to-Work source descriptor input conflicts with source ID");
+  }
+  if (inputType === "url" && boundedSourceId(descriptorInput, "source descriptor input") !== canonicalSourceId) {
+    throw new Error("Research-to-Work source descriptor input conflicts with source ID");
+  }
 }
 function boundedRequiredString(value, label) {
   if (typeof value !== "string")
@@ -8816,6 +8838,7 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
       resolved = asRecord(await invoke("project.context.resolve", { project: canonical2.projectId }));
       const projectId3 = canonicalProjectId(resolved, canonical2.projectId);
       const sourceInput = input.source ? asRecord(input.source) : {};
+      assertSourceDescriptor(canonical2.sourceId, sourceInput, sourceInputType);
       const sourceParams = {
         ...sourceInput,
         project: projectId3,
@@ -22184,9 +22207,25 @@ function promotionTitle(value) {
     throw badRequest("title must be non-empty and bounded");
   return title;
 }
+function isSensitivePromotionQueryKey(value) {
+  const compact = value.normalize("NFKC").trim().toLowerCase().replace(/[^a-z0-9]/gu, "");
+  return /^(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|session(?:id|token)?|oauth(?:token|code)?|auth(?:entication|orization)?|bearer|password|passwd|secret|token|jwt|cookie|credential|privatekey|signature|sig)$/u.test(compact);
+}
+function assertSafePromotionUri(uri) {
+  let parsed;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    return;
+  }
+  if (parsed.username || parsed.password || [...parsed.searchParams.keys()].some(isSensitivePromotionQueryKey)) {
+    throw badRequest("title must not contain credential-bearing URLs");
+  }
+}
 function redactPromotionText(value) {
   const protectedUris = [];
   let sanitized = value.replace(/https?:\/\/[^\s"'`),}]+/giu, (uri) => {
+    assertSafePromotionUri(uri);
     const index = protectedUris.push(uri) - 1;
     return `\0PROMOTION_URI_${index}\0`;
   });
@@ -22212,7 +22251,8 @@ function promotionCitations(value) {
     if (typeof item !== "string")
       throw badRequest(`citations[${index}] must be a string`);
     const citation = item.trim();
-    if (!citation || citation.length > MAX_PROMOTION_CITATION_LENGTH || citation.includes("\0") || citation.startsWith("/") || citation.startsWith("\\\\") || /^[A-Za-z]:[\\/]/u.test(citation) || /^file:/iu.test(citation) || citation.split(/[\\/]/u).some((part) => part === "." || part === "..")) {
+    const target = citation.split("#", 1)[0] ?? "";
+    if (!citation || citation.length > MAX_PROMOTION_CITATION_LENGTH || citation.includes("\0") || citation.startsWith("/") || citation.startsWith("\\\\") || /^[A-Za-z]:[\\/]/u.test(citation) || /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(target) || /^file:/iu.test(citation) || target.split(/[\\/]/u).some((part) => !part || part === "." || part === "..")) {
       throw badRequest(`citations[${index}] must be a safe citation target`);
     }
     return citation;

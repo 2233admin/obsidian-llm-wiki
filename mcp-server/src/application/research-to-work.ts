@@ -727,7 +727,7 @@ function boundedSourceId(value: unknown, label: string): string {
     } catch {
       throw new Error(`Research-to-Work ${label} must be a valid HTTP(S) URL`);
     }
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password || [...parsed.searchParams.entries()].some(([key, value]) => isSensitiveUrlQueryKey(key) || containsSensitiveSelectionValue(value))) {
       throw new Error(`Research-to-Work ${label} must be a credential-free HTTP(S) URL`);
     }
     const canonical = parsed.toString();
@@ -737,6 +737,33 @@ function boundedSourceId(value: unknown, label: string): string {
     return canonical;
   }
   return boundedRequiredId(normalized, label);
+}
+
+function isSensitiveUrlQueryKey(value: string): boolean {
+  const compact = value.normalize('NFKC').trim().toLowerCase().replace(/[^a-z0-9]/gu, '');
+  return /^(?:apikey|apitoken|apisecret|accesskey(?:id)?|accesstoken|refreshtoken|clientsecret|aws(?:secretaccesskey|accesskeyid|sessiontoken)|session(?:id|token)?|oauth(?:token|code)?|auth(?:entication|orization)?|bearer|password|passwd|secret|token|jwt|cookie|credential|privatekey|signature|sig)$/u.test(compact);
+}
+
+function assertSourceDescriptor(
+  canonicalSourceId: string,
+  source: Record<string, unknown>,
+  inputType: 'url' | 'vaultPath',
+): void {
+  if (source.inputType !== undefined && (typeof source.inputType !== 'string' || source.inputType.trim() !== inputType)) {
+    throw new Error('Research-to-Work source descriptor inputType conflicts with source ID');
+  }
+  if (source.input === undefined) return;
+  if (typeof source.input !== 'string' || !source.input.trim()) {
+    throw new Error('Research-to-Work source descriptor input must be a non-empty string');
+  }
+  const descriptorInput = source.input.trim();
+  const descriptorType = /^https?:\/\//iu.test(descriptorInput) ? 'url' : 'vaultPath';
+  if (descriptorType !== inputType) {
+    throw new Error('Research-to-Work source descriptor input conflicts with source ID');
+  }
+  if (inputType === 'url' && boundedSourceId(descriptorInput, 'source descriptor input') !== canonicalSourceId) {
+    throw new Error('Research-to-Work source descriptor input conflicts with source ID');
+  }
 }
 
 function boundedRequiredString(value: unknown, label: string): string {
@@ -916,6 +943,7 @@ export function createResearchToWorkCoordinator(
       resolved = asRecord(await invoke('project.context.resolve', { project: canonical.projectId }));
       const projectId = canonicalProjectId(resolved, canonical.projectId);
       const sourceInput = input.source ? asRecord(input.source) : {};
+      assertSourceDescriptor(canonical.sourceId, sourceInput, sourceInputType);
       const sourceParams: Record<string, unknown> = {
         ...sourceInput,
         project: projectId,

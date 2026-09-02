@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -397,6 +398,45 @@ test('start input fingerprints and flow IDs are deterministic after bounded cano
     /credential-free/u,
   );
 });
+test('start rejects credential-bearing URL queries and conflicting source descriptors before registration', async () => {
+  const credentialVault = mkdtempSync(join(tmpdir(), 'research-to-work-url-secret-'));
+  try {
+    const catalog = fakeCatalog(() => {
+      throw new Error('catalog should not be invoked for credential-bearing URL');
+    });
+    const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(credentialVault, 'alpha'));
+    await assert.rejects(
+      () => coordinator.start(startInput({ sourceId: 'https://example.com/a?api_key=super-secret-token' })),
+      /credential-free/u,
+    );
+    assert.equal(catalog.calls.length, 0);
+    assert.equal(readdirSync(credentialVault).length, 0);
+  } finally {
+    rmSync(credentialVault, { recursive: true, force: true });
+  }
+
+  const descriptorVault = mkdtempSync(join(tmpdir(), 'research-to-work-source-descriptor-'));
+  try {
+    const catalog = fakeCatalog((operation) => {
+      if (operation === 'source.get') throw new Error('not registered');
+      if (operation === 'source.list') return { sources: [] };
+      if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
+      throw new Error(`unexpected operation ${operation}`);
+    });
+    const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(descriptorVault, 'alpha'));
+    await assert.rejects(
+      () => coordinator.start(startInput({
+        sourceId: 'https://intended.example/x',
+        source: { inputType: 'vaultPath', input: 'Notes/other.md' },
+      })),
+      /source descriptor inputType conflicts|source descriptor input conflicts/u,
+    );
+    assert.equal(catalog.calls.some(({ operation }) => operation === 'source.register'), false);
+  } finally {
+    rmSync(descriptorVault, { recursive: true, force: true });
+  }
+});
+
 
 test('start input fingerprints require a real finite source revision', () => {
   const base = {

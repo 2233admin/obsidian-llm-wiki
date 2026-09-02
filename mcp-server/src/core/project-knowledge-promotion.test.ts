@@ -97,6 +97,8 @@ test('promotion rejects agent reviewers, stale hashes, missing apply, invalid ci
     await assert.rejects(() => invoke({ expectedContentHash: `sha256:${'0'.repeat(64)}` }), /stale/u);
     await assert.rejects(() => invoke({ apply: false }), /apply/u);
     await assert.rejects(() => invoke({ citations: ['../private'] }), /citation/u);
+    await assert.rejects(() => invoke({ citations: ['https://example.com/evidence'] }), /citation/u);
+    await assert.rejects(() => invoke({ citations: ['00-Inbox//Evidence/result.md'] }), /citation/u);
     await assert.rejects(() => invoke({ recordId: '../escape' }), /safe path segment/u);
     await assert.rejects(() => invoke({ slug: '../escape' }), /slug/u);
     await operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash });
@@ -232,6 +234,25 @@ test('promotion receipts preserve HTTP and HTTPS URI titles', async () => {
     }
   }
 });
+test('promotion rejects credential-bearing URI query parameters in titles', async () => {
+  const vault = fixture();
+  try {
+    const { recordId, contentHash } = await saveDraft(vault);
+    await assert.rejects(
+      () => promotionOperation(vault).handler(context(vault), {
+        ...basePromotion,
+        recordId,
+        expectedContentHash: contentHash,
+        title: 'Result https://example.com/a?api_key=super-secret-token',
+      }),
+      /credential-bearing URLs/u,
+    );
+    assert.equal(existsSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md')), false);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
 
 test('promotion rejects NUL and control characters in titles before URI redaction', async () => {
   const vault = fixture();
