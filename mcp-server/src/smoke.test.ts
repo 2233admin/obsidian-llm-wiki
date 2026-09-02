@@ -236,6 +236,35 @@ test('project tools create work-OS searchable local issues', async () => {
   );
 });
 
+test('project board projection refreshes after an external issue edit', async () => {
+  const init = await client.callTool({ name: 'project.init', arguments: { project: 'dynamicproj' } });
+  assert.ok(!init.isError, `project.init errored: ${JSON.stringify(init.content)}`);
+  const created = await client.callTool({
+    name: 'project.issue.create',
+    arguments: { project: 'dynamicproj', title: 'External board refresh', state: 'todo' },
+  });
+  assert.ok(!created.isError, `project.issue.create errored: ${JSON.stringify(created.content)}`);
+  const payload = JSON.parse((created.content as Array<{ text: string }>)[0].text) as { slug: string };
+  const exported = await client.callTool({
+    name: 'project.board.get',
+    arguments: { project: 'dynamicproj', write: true, lang: 'en' },
+  });
+  assert.ok(!exported.isError, `project.board.get errored: ${JSON.stringify(exported.content)}`);
+
+  const issuePath = join(vaultRoot, '01-Projects', 'dynamicproj', 'issues', `${payload.slug}.md`);
+  const issue = readFileSync(issuePath, 'utf-8').replace('state: todo', 'state: done');
+  writeFileSync(issuePath, issue, 'utf-8');
+  const boardPath = join(vaultRoot, '01-Projects', 'dynamicproj', 'board.md');
+  let board = '';
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    board = readFileSync(boardPath, 'utf-8');
+    if (/## Done\n\n- \[x\] External board refresh\n/.test(board)) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.match(board, /## Done\n\n- \[x\] External board refresh\n/);
+  assert.doesNotMatch(board, /## Todo\n\n- \[ \] External board refresh\n/);
+});
+
 test('project visual exports are searchable', async () => {
 const init = await client.callTool({ name: 'project.init', arguments: { project: 'visualsmoke' } });
 assert.ok(!init.isError, `project.init errored: ${JSON.stringify(init.content)}`);

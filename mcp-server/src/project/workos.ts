@@ -8,8 +8,10 @@
 // Source of truth = the work-OS markdown notes under <vault>/01-Projects/<proj>/issues/.
 // The board is a derived view; this module never mutates note files.
 
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import type { VaultStore } from '../vault/store.js';
 
 // --- canonical work states (currency.py) -----------------------------------
 
@@ -98,10 +100,9 @@ export const STATUS_REVIEWED = 'reviewed';
 
 export type FmValue = string | string[] | Record<string, string> | boolean;
 export type Frontmatter = Record<string, FmValue>;
-
 export interface WorkNote {
   note_id: string; // POSIX path relative to vault
-  path: string; // absolute fs path
+  path: string; // absolute fs path for filesystem scans, relative path for VaultStore scans
   raw: Frontmatter;
   body: string;
   entity: string | null;
@@ -387,6 +388,21 @@ function relPosix(root: string, full: string): string {
 export function scanWorkNotes(vaultPath: string): WorkNote[] {
   return walkMd(vaultPath, true);
 }
+export function scanWorkNotesFromStore(store: VaultStore): WorkNote[] {
+  const notes: WorkNote[] = [];
+  for (const noteId of store.listFiles()) {
+    if (!noteId.endsWith('.md')) continue;
+    const content = store.readText(noteId);
+    if (content === null) continue;
+    const text = stripBom(content);
+    const raw = parseFm(text);
+    const entity = entityOf(raw);
+    if (!entity) continue;
+    notes.push({ note_id: noteId.replace(/\\/g, '/'), path: noteId, raw, body: splitBody(text), entity });
+  }
+  notes.sort((a, b) => (a.note_id < b.note_id ? -1 : a.note_id > b.note_id ? 1 : 0));
+  return notes;
+}
 
 export function scanAllNotes(vaultPath: string): WorkNote[] {
   return walkMd(vaultPath, false);
@@ -514,6 +530,23 @@ export function currentAuthoritativeHeads(notes: WorkNote[]): WorkNote[] {
   return heads.sort((a, b) => (a.note_id < b.note_id ? -1 : a.note_id > b.note_id ? 1 : 0));
 }
 
+/**
+ * Stable content revision for a project Work-OS read view.
+ *
+ * The revision is derived from the notes currently visible to the project
+ * adapter, not from a process-local cache. Clients can compare it across
+ * `project.issue.list` / `project.board.get` calls to detect a changed source.
+ */
+export function workOsProjectRevision(notes: WorkNote[], project: string): string {
+  const prefix = `project/${project}/`;
+  const material = notes
+    .filter((note) => note.entity?.startsWith(prefix))
+    .sort((a, b) => (a.note_id < b.note_id ? -1 : a.note_id > b.note_id ? 1 : 0))
+    .map((note) => `${note.note_id}\0${JSON.stringify(note.raw)}\0${note.body}`)
+    .join('\n');
+  return `sha256:${createHash('sha256').update(material, 'utf8').digest('hex')}`;
+}
+
 // === blocker graph (work_protocol.py) ======================================
 
 export function blockedByRefs(raw: Frontmatter): string[] {
@@ -635,4 +668,23 @@ export function detectVaultLang(notes: WorkNote[], sample = 200): string {
     if (n.body) buf.push(n.body);
   }
   return detectLang(buf.join('\n'));
+}
+
+export function detectBoardLang(markdown: string, fallback = 'en'): string {
+  const headings = new Set(
+    [...markdown.matchAll(/^##\s+(.+)$/gm)].map((match) => match[1]!.trim()),
+  );
+  let best = fallback;
+  let bestScore = 0;
+  for (const [lang, labels] of Object.entries(COLUMN_LABELS)) {
+    const score = KANBAN_COLUMNS.reduce(
+      (count, column) => count + (headings.has(labels[column] ?? column) ? 1 : 0),
+      0,
+    );
+    if (score > bestScore) {
+      best = lang;
+      bestScore = score;
+    }
+  }
+  return best;
 }

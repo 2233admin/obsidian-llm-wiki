@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { makeProjectOps } from './project.js';
+import { makeProjectOps, refreshProjectBoardIfPresent } from './project.js';
 import type { Operation, OperationContext } from '../core/types.js';
 
 function makeHarness() {
@@ -104,8 +104,18 @@ describe('work-OS project management operations', () => {
       assert.match(note, /status: active/);
       assert.match(note, /priority: 2/);
 
-      const listed = (await call('project.issue.list', { project: 'alpha', state: 'todo' })) as { count: number };
+      const listed = (await call('project.issue.list', { project: 'alpha', state: 'todo' })) as {
+        count: number;
+        source: string;
+        sourceRevision: string;
+        refreshedAt: string;
+      };
       assert.equal(listed.count, 1);
+      assert.equal(listed.source, 'work-os');
+      assert.match(listed.sourceRevision, /^sha256:[a-f0-9]{64}$/);
+      assert.match(listed.refreshedAt, /^\d{4}-\d{2}-\d{2}T/);
+
+      await call('project.board.get', { project: 'alpha', lang: 'en', write: true });
 
       await call('project.issue.update', {
         project: 'alpha',
@@ -114,13 +124,30 @@ describe('work-OS project management operations', () => {
         assignee: 'claude',
       });
 
+      const refreshed = (await call('project.issue.list', { project: 'alpha' })) as {
+        sourceRevision: string;
+      };
+      assert.notEqual(refreshed.sourceRevision, listed.sourceRevision);
+
       const got = (await call('project.issue.get', { project: 'alpha', slug: created.slug })) as {
         issue: { state: string; assignee: string };
       };
       assert.equal(got.issue.state, 'in-progress');
       assert.equal(got.issue.assignee, 'claude');
+      const refreshedBoardPath = refreshProjectBoardIfPresent(root, 'alpha');
+      assert.equal(refreshedBoardPath, '01-Projects/alpha/board.md');
+      assert.ok(refreshedBoardPath);
+      const persistedBoard = readFileSync(vp(root, refreshedBoardPath), 'utf-8');
+      assert.match(persistedBoard, /## In Progress\n\n- \[ \] Build local Linear\n/);
 
-      const board = (await call('project.board.get', { project: 'alpha', lang: 'en' })) as { content: string };
+
+      const board = (await call('project.board.get', { project: 'alpha', lang: 'en' })) as {
+        content: string;
+        source: string;
+        sourceRevision: string;
+      };
+      assert.equal(board.source, 'work-os');
+      assert.equal(board.sourceRevision, refreshed.sourceRevision);
       assert.ok(board.content.includes('## In Progress'));
       // card label is the body/description first line, NOT an ISSUE-N id.
       assert.ok(board.content.includes('- [ ] Build local Linear'));
@@ -146,6 +173,22 @@ describe('work-OS project management operations', () => {
       const note = readFileSync(vp(root, `01-Projects/alpha/issues/${created.slug}.md`), 'utf-8');
       assert.match(note, /priority: 2/); // high -> 2
       assert.ok(!/priority: high/.test(note));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('derived board refresh preserves an explicitly selected lane language', async () => {
+    const { root, call } = makeHarness();
+    try {
+      await call('project.init', { project: 'language' });
+      await call('project.issue.create', { project: 'language', title: 'Localized issue', state: 'todo' });
+      await call('project.board.get', { project: 'language', lang: 'zh', write: true });
+      await call('project.issue.update', { project: 'language', slug: 'localized-issue', state: 'done' });
+      const boardPath = refreshProjectBoardIfPresent(root, 'language');
+      assert.equal(boardPath, '01-Projects/language/board.md');
+      assert.ok(boardPath);
+      assert.match(readFileSync(vp(root, boardPath), 'utf-8'), /## 已完成\n\n- \[x\] Localized issue\n/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
