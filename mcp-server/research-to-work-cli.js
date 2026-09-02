@@ -8372,6 +8372,34 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
         throw new Error("Research-to-Work start input fingerprint is stale");
       return replay(existing);
     }
+    const sourceInputType = /^https?:\/\//u.test(canonical2.sourceId) ? "url" : "vaultPath";
+    if (sourceInputType === "url" || canonical2.sourceId.includes("/") || canonical2.sourceId.endsWith(".md")) {
+      const canonicalSourceId = sourceInputType === "url" ? canonical2.sourceId : canonical2.sourceId.startsWith("vault:") ? canonical2.sourceId : `vault:${canonical2.sourceId}`;
+      const deterministicSourceId = `src_${createHash2("sha256").update(canonicalSourceId, "utf8").digest("hex").slice(0, 12)}`;
+      let knownSource;
+      try {
+        knownSource = asRecord(await invoke("source.get", { id: deterministicSourceId }));
+      } catch {
+        try {
+          const listed = asRecord(await invoke("source.list", { project: canonical2.projectId, inputType: sourceInputType }));
+          const sources = Array.isArray(listed.sources) ? listed.sources : [];
+          knownSource = sources.map((item) => item && typeof item === "object" && !Array.isArray(item) ? item : void 0).find((item) => item?.input === canonical2.sourceId || item?.canonical === canonicalSourceId);
+        } catch {
+          knownSource = void 0;
+        }
+      }
+      if (knownSource) {
+        const knownSourceId = textId(knownSource.id ?? knownSource.sourceId, "source ID");
+        const planned = asRecord(await invoke("source.ingest.plan", {
+          id: knownSourceId,
+          ...input.selection ?? {}
+        }));
+        const planRevision = canonicalSourceRevision(planned.sourceVersion ?? planned.sourceRevision ?? canonical2.sourceRevision);
+        const prior = receiptStore.read(deriveResearchToWorkFlowId({ ...canonical2, sourceId: knownSourceId, sourceRevision: planRevision }));
+        if (prior)
+          return replay(prior);
+      }
+    }
     let resolved;
     try {
       resolved = asRecord(await invoke("project.context.resolve", { project: canonical2.projectId }));
@@ -8589,7 +8617,8 @@ Provenance: ${refs3.join(", ")}`,
         if (typeof oldest === "string")
           pendingVerifications.delete(oldest);
       }
-      pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge: boundedKnowledge(knowledge) });
+      knowledge = boundedKnowledge(knowledge);
+      pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge });
     }
     try {
       const stored = receiptStore.update(flowId, "awaiting_verification", (item) => ({
@@ -8744,10 +8773,18 @@ Provenance: ${refs3.join(", ")}`,
     await read("source", "source.get", { id: current.sourceId });
     if (current.ingestRunId)
       await read("ingest", "source.ingest.inspect", { runId: current.ingestRunId });
+    if (current.decisionPath)
+      records.decision = { path: current.decisionPath, flowId: current.flowId };
     if (current.workItemId)
       await read("issue", "project.issue.get", { project: current.projectId, slug: current.workItemId.split("/").at(-1) });
     if (current.workRunId && current.agentId)
       await read("workRun", "workflow.agent.doctor", { project: current.projectId, agent: current.agentId, work_run_id: current.workRunId });
+    if (current.researchDraftPath)
+      records.draft = { path: current.researchDraftPath, contentHash: current.draftContentHash, flowId: current.flowId };
+    if (current.promotedKnowledgePath)
+      records.promotedKnowledge = { path: current.promotedKnowledgePath, flowId: current.flowId };
+    records.diagnostics = { flowId: current.flowId, items: diagnostics3.slice(-MAX_DIAGNOSTICS) };
+    records.nextAction = { flowId: current.flowId, value: current.nextAction };
     return result({ ...current, diagnostics: diagnostics3.slice(-MAX_DIAGNOSTICS) }, { records, diagnostics: diagnostics3.slice(-MAX_DIAGNOSTICS) });
   };
   const resume = async (flowId) => {

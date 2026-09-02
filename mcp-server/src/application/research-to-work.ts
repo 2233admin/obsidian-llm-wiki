@@ -466,6 +466,37 @@ export function createResearchToWorkCoordinator(
       if (existing.inputFingerprint !== fingerprintResearchToWorkStartInput(canonical)) throw new Error('Research-to-Work start input fingerprint is stale');
       return replay(existing);
     }
+    const sourceInputType = /^https?:\/\//u.test(canonical.sourceId) ? 'url' : 'vaultPath';
+    if (sourceInputType === 'url' || canonical.sourceId.includes('/') || canonical.sourceId.endsWith('.md')) {
+    const canonicalSourceId = sourceInputType === 'url'
+      ? canonical.sourceId
+      : canonical.sourceId.startsWith('vault:') ? canonical.sourceId : `vault:${canonical.sourceId}`;
+    const deterministicSourceId = `src_${createHash('sha256').update(canonicalSourceId, 'utf8').digest('hex').slice(0, 12)}`;
+    let knownSource: Record<string, unknown> | undefined;
+    try {
+      knownSource = asRecord(await invoke('source.get', { id: deterministicSourceId }));
+    } catch {
+      try {
+        const listed = asRecord(await invoke('source.list', { project: canonical.projectId, inputType: sourceInputType }));
+        const sources = Array.isArray(listed.sources) ? listed.sources : [];
+        knownSource = sources
+          .map((item) => item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : undefined)
+          .find((item) => item?.input === canonical.sourceId || item?.canonical === canonicalSourceId);
+      } catch {
+        knownSource = undefined;
+      }
+    }
+    if (knownSource) {
+      const knownSourceId = textId(knownSource.id ?? knownSource.sourceId, 'source ID');
+      const planned = asRecord(await invoke('source.ingest.plan', {
+        id: knownSourceId,
+        ...(input.selection ?? {}),
+      }));
+      const planRevision = canonicalSourceRevision(planned.sourceVersion ?? planned.sourceRevision ?? canonical.sourceRevision);
+      const prior = receiptStore.read(deriveResearchToWorkFlowId({ ...canonical, sourceId: knownSourceId, sourceRevision: planRevision }));
+      if (prior) return replay(prior);
+    }
+    }
     let resolved: Record<string, unknown>;
     try {
       resolved = asRecord(await invoke('project.context.resolve', { project: canonical.projectId }));
@@ -669,7 +700,8 @@ export function createResearchToWorkCoordinator(
         const oldest = pendingVerifications.keys().next().value;
         if (typeof oldest === 'string') pendingVerifications.delete(oldest);
       }
-      pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge: boundedKnowledge(knowledge) });
+      knowledge = boundedKnowledge(knowledge);
+      pendingVerifications.set(flowId, { summary, evidence: [...evidence], knowledge });
     }
     try {
       const stored = receiptStore.update(flowId, 'awaiting_verification', (item) => ({
@@ -805,7 +837,6 @@ export function createResearchToWorkCoordinator(
       return fail(flowId, 'awaiting_promotion', error);
     }
   };
-
   const inspect = async (flowId: string): Promise<ResearchToWorkResult> => {
     const current = receiptStore.read(flowId);
     if (!current) throw new Error(`Research-to-Work receipt not found: ${flowId}`);
@@ -816,11 +847,15 @@ export function createResearchToWorkCoordinator(
     };
     await read('source', 'source.get', { id: current.sourceId });
     if (current.ingestRunId) await read('ingest', 'source.ingest.inspect', { runId: current.ingestRunId });
+    if (current.decisionPath) records.decision = { path: current.decisionPath, flowId: current.flowId };
     if (current.workItemId) await read('issue', 'project.issue.get', { project: current.projectId, slug: current.workItemId.split('/').at(-1) });
     if (current.workRunId && current.agentId) await read('workRun', 'workflow.agent.doctor', { project: current.projectId, agent: current.agentId, work_run_id: current.workRunId });
+    if (current.researchDraftPath) records.draft = { path: current.researchDraftPath, contentHash: current.draftContentHash, flowId: current.flowId };
+    if (current.promotedKnowledgePath) records.promotedKnowledge = { path: current.promotedKnowledgePath, flowId: current.flowId };
+    records.diagnostics = { flowId: current.flowId, items: diagnostics.slice(-MAX_DIAGNOSTICS) };
+    records.nextAction = { flowId: current.flowId, value: current.nextAction };
     return result({ ...current, diagnostics: diagnostics.slice(-MAX_DIAGNOSTICS) }, { records, diagnostics: diagnostics.slice(-MAX_DIAGNOSTICS) });
   };
-
   const resume = async (flowId: string): Promise<ResearchToWorkResult> => {
     const current = receiptStore.read(flowId);
     if (!current) throw new Error(`Research-to-Work receipt not found: ${flowId}`);
