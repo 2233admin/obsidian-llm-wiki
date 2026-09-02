@@ -703,7 +703,8 @@ function snapshotText(vaultPath: string, store: VaultStore | undefined, path: st
 function restoreText(vaultPath: string, store: VaultStore | undefined, path: string, snapshot: TextSnapshot): void {
   try {
     if (snapshot.exists) {
-      writeText(vaultPath, store, path, snapshot.content ?? '');
+      if (store) store.writeText(path, snapshot.content ?? '', { lock: false });
+      else writeText(vaultPath, store, path, snapshot.content ?? '');
     } else if (store) {
       store.remove(path, { lock: false });
     } else {

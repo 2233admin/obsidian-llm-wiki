@@ -161,6 +161,26 @@ test('a destination/draft write failure rolls back both mutations and retains on
   }
 });
 
+test('promotion restores draft bytes when a mutating draft write throws', async () => {
+  const vault = fixture();
+  try {
+    const { recordId, contentHash } = await saveDraft(vault);
+    const draftPath = join(vault, '10-Projects', 'alpha', 'agents', 'agent', 'research', 'records', 'draft-1.json');
+    const before = readFileSync(draftPath, 'utf8');
+    const failingStore = new MutatingFailDraftStore(vault);
+    const operation = makeProjectMemoryOps(vault, { store: failingStore }).find((item) => item.name === 'memory.project.knowledge.promote')!;
+    await assert.rejects(
+      () => operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash }),
+      /simulated mutating draft write failure/u,
+    );
+    assert.equal(existsSync(join(vault, '10-Projects', 'alpha', 'knowledge', 'evidence-first-result.md')), false);
+    assert.equal(readFileSync(draftPath, 'utf8'), before);
+    assert.equal(failingStore.mutationCount, 1);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
 test('promotion receipts redact non-URI absolute paths in titles', async () => {
   for (const [title, expectedTitle, leaked] of [
     ['Result C:\\Users\\secret', 'Result [redacted-path]', 'Users\\\\secret'],
@@ -308,6 +328,18 @@ class FailDraftStore extends FileVaultStore {
   override writeText(path: string, content: string, options?: { lock?: boolean }): void {
     this.writes.push(path);
     if (path.endsWith('/research/records/draft-1.json')) throw new Error('simulated draft write failure');
+    super.writeText(path, content, options);
+  }
+}
+class MutatingFailDraftStore extends FileVaultStore {
+  mutationCount = 0;
+
+  override writeText(path: string, content: string, options?: { lock?: boolean }): void {
+    if (path.endsWith('/research/records/draft-1.json') && options?.lock === false && this.mutationCount === 0) {
+      this.mutationCount += 1;
+      super.writeText(path, content, options);
+      throw new Error('simulated mutating draft write failure');
+    }
     super.writeText(path, content, options);
   }
 }
