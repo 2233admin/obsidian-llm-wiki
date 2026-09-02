@@ -364,8 +364,8 @@ export function createResearchToWorkReceiptStore(
     writeStageInput(flowId, stage, value) {
       assertSafeSelection(value);
       const payload = { flowId, value };
-      const serialized = JSON.stringify(payload);
-      if (Buffer.byteLength(serialized, 'utf8') > MAX_STAGE_INPUT_BYTES) {
+      const serialized = JSON.stringify(payload, null, 2);
+      if (Buffer.byteLength(`${serialized}\n`, 'utf8') > MAX_STAGE_INPUT_BYTES) {
         throw new Error('Research-to-Work staged input exceeds its size limit');
       }
       const path = `${receiptPath(vaultPath, projectSlug, flowId)}.${stage}.input.json`;
@@ -678,11 +678,10 @@ function assertRequestedFlowIdentity(current: ResearchToWorkFlowReceipt, request
 }
 function parseStageInputPayload(value: unknown, flowId: string, allowLegacy: boolean): Record<string, unknown> | undefined {
   if (isRecord(value) && 'flowId' in value) {
-    if (typeof value.flowId !== 'string' || !('value' in value)) {
+    if (typeof value.flowId !== 'string' || !('value' in value) || !isRecord(value.value)) {
       throw new Error('Research-to-Work staged input envelope is malformed');
     }
     if (value.flowId !== flowId) throw new Error('Research-to-Work staged input flow ID does not match the requested flow');
-    if (!isRecord(value.value)) return undefined;
     assertSafeSelection(value.value);
     return value.value;
   }

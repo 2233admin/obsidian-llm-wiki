@@ -182,12 +182,14 @@ test('staged sidecars retain exact flow identity after receipt deletion', () => 
       assert.throws(operation, /(?:staged input flow ID|canonical flow ID)/u);
     }
     assert.equal(existsSync(sidecarPath), true);
-    writeFileSync(sidecarPath, JSON.stringify({ flowId: canonicalFlowId }), 'utf8');
-    assert.throws(
-      () => store.readStageInput?.(canonicalFlowId, 'failed'),
-      /staged input envelope/u,
-    );
-    assert.equal(existsSync(sidecarPath), true);
+    for (const invalidValue of [null, 'scalar', []]) {
+      writeFileSync(sidecarPath, JSON.stringify({ flowId: canonicalFlowId, value: invalidValue }), 'utf8');
+      assert.throws(
+        () => store.readStageInput?.(canonicalFlowId, 'failed'),
+        /staged input envelope/u,
+      );
+      assert.equal(existsSync(sidecarPath), true);
+    }
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
@@ -294,6 +296,15 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
     assert.equal(
       existsSync(join(vault, '01-Projects/alpha/runs/research-to-work/oversized-staged.json.failed.input.json')),
       false,
+    );
+    const prettyBoundaryFlowId = 'research-to-work/alpha/pretty-boundary';
+    const prettyBoundaryValue = { body: 'x'.repeat(32_690) };
+    const prettyBoundaryPayload = { flowId: prettyBoundaryFlowId, value: prettyBoundaryValue };
+    assert.ok(Buffer.byteLength(JSON.stringify(prettyBoundaryPayload), 'utf8') <= 32 * 1024);
+    assert.ok(Buffer.byteLength(`${JSON.stringify(prettyBoundaryPayload, null, 2)}\n`, 'utf8') > 32 * 1024);
+    assert.throws(
+      () => store.writeStageInput?.(prettyBoundaryFlowId, 'failed', prettyBoundaryValue),
+      /staged input exceeds/u,
     );
     assert.throws(() => store.write(receipt({ evidencePath: 'C:\\absolute\\local\\path' })), /path/u);
 
