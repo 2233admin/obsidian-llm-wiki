@@ -372,13 +372,21 @@ test('coordinator promote rejects stale drafts and non-person reviewers before o
       expectedContentHash: 'sha256:stale',
     }), /stale|hash|fingerprint/u);
     assert.equal(catalog.calls.length, 0);
+    const beforeInvalidSlug = store.read(flowId);
+    await assert.rejects(() => coordinator.promote(flowId, {
+      reviewer: 'person:curry',
+      title: 'Acceptance result',
+      slug: 'Foo_Bar',
+      expectedContentHash: 'sha256:draft',
+    }), /lowercase kebab/u);
+    assert.deepEqual(store.read(flowId), beforeInvalidSlug);
     await assert.rejects(() => coordinator.promote(flowId, {
       reviewer: 'person:curry',
       title: 'Acceptance result',
       slug: '../escape',
       expectedContentHash: 'sha256:draft',
-    }), /safe relative slug/u);
-    assert.equal(store.read(flowId)?.promotionSlug, undefined);
+    }), /lowercase kebab/u);
+    assert.deepEqual(store.read(flowId), beforeInvalidSlug);
     const promoted = await coordinator.promote(flowId, {
       reviewer: 'person:curry',
       title: 'Acceptance result',

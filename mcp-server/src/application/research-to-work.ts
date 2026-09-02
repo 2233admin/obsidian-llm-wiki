@@ -145,6 +145,7 @@ const SCHEMA_VERSION = 'research-to-work/v1' as const;
 const PROJECT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/u;
 const SAFE_FLOW_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+const PROMOTION_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const MAX_FIELD_LENGTH = 512;
 const MAX_PATH_LENGTH = 1024;
 const MAX_CITATIONS = 64;
@@ -767,7 +768,7 @@ export function createResearchToWorkCoordinator(
     if (!/^person:[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(input.reviewer)) throw new Error('Promotion reviewer must be person:<name>');
     const title = requiredInputText(input.title, 'promotion title');
     const slug = requiredInputText(input.slug, 'promotion slug');
-    if (!SAFE_FLOW_SEGMENT_RE.test(slug)) throw new Error('Promotion slug must be a safe relative slug');
+    if (!PROMOTION_SLUG_RE.test(slug) || slug.length > 128) throw new Error('Promotion slug must be a safe lowercase kebab-case segment');
     if (awaiting.promotionReviewer && awaiting.promotionReviewer !== input.reviewer) throw new Error('Promotion reviewer replay input changed');
     if (awaiting.promotionTitleFingerprint && awaiting.promotionTitleFingerprint !== sha256(title)) throw new Error('Promotion title replay input changed');
     if (awaiting.promotionSlug && awaiting.promotionSlug !== slug) throw new Error('Promotion slug replay input changed');
