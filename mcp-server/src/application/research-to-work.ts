@@ -314,7 +314,7 @@ function redactAbsolutePaths(value: string): string {
   sanitized = sanitized.replace(
     /(^|[^\p{L}\p{N}_])\/\/[^\s"'`),\]}]+/gu,
     (match: string, prefix: string, offset: number, source: string) => (
-      /https?:$/u.test(source.slice(0, offset + prefix.length))
+      /https?:$/iu.test(source.slice(0, offset + prefix.length))
         ? match
         : `${prefix}[redacted-path]`
     ),

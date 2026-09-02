@@ -125,7 +125,7 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
     assert.throws(() => store.write(receipt({ evidencePath: 'C:\\absolute\\local\\path' })), /path/u);
 
     const unsafeText = store.write(receipt({
-      citations: ['/workspace/secret.txt', '/opt/app/file', '\\\\server\\share\\secret', '//server/share/secret', 'https://example.com/article'],
+      citations: ['/workspace/secret.txt', '/opt/app/file', '\\\\server\\share\\secret', '//server/share/secret', 'https://example.com/article', 'HTTP://EXAMPLE.COM/A', 'HTTPS://EXAMPLE.COM/A'],
       diagnostics: ['diagnostic /workspace/private', 'diagnostic /opt/app/private', 'diagnostic \\\\server\\share\\private', 'prefix[/workspace/secret]'],
       nextAction: 'inspect /workspace/private, /opt/app/private, \\\\server\\share\\private, file:///tmp/secret',
     }));
@@ -140,6 +140,8 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
     assert.equal(unsafeSerialized.includes('prefix[/workspace/secret]'), false);
     assert.equal(unsafeSerialized.includes('file:///tmp/secret'), false);
     assert.equal(unsafeSerialized.includes('https://example.com/article'), true);
+    assert.equal(unsafeSerialized.includes('HTTP://EXAMPLE.COM/A'), true);
+    assert.equal(unsafeSerialized.includes('HTTPS://EXAMPLE.COM/A'), true);
     assert.match(unsafeSerialized, /redacted-path/u);
     assert.equal(unsafeText.nextAction?.includes('/workspace/'), false);
 
