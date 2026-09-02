@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mock, test } from "node:test";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -86,7 +86,8 @@ test("safeCliError uses injected environment and bounds redacted output", () => 
 
 
 test("bundled CLI compiler resolution finds the packaged repo compiler without environment overrides", () => {
-  const repoRoot = resolve(process.cwd());
+  const repoRoot = [resolve(process.cwd()), resolve(process.cwd(), "..")].find((candidate) => existsSync(join(candidate, "compiler", "kb_meta.py")));
+  assert.ok(repoRoot);
   assert.equal(resolveCompilerPath(repoRoot, {}), join(repoRoot, "compiler"));
 });
 test("createCliRuntime disposes initialized resources when bootstrap fails", async () => {
