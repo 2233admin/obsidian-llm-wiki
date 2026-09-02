@@ -125,9 +125,9 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
     assert.throws(() => store.write(receipt({ evidencePath: 'C:\\absolute\\local\\path' })), /path/u);
 
     const unsafeText = store.write(receipt({
-      citations: ['/workspace/secret.txt', '/opt/app/file', '\\\\server\\share\\secret'],
-      diagnostics: ['diagnostic /workspace/private', 'diagnostic /opt/app/private', 'diagnostic \\\\server\\share\\private'],
-      nextAction: 'inspect /workspace/private, /opt/app/private, \\\\server\\share\\private',
+      citations: ['/workspace/secret.txt', '/opt/app/file', '\\\\server\\share\\secret', '//server/share/secret'],
+      diagnostics: ['diagnostic /workspace/private', 'diagnostic /opt/app/private', 'diagnostic \\\\server\\share\\private', 'prefix[/workspace/secret]'],
+      nextAction: 'inspect /workspace/private, /opt/app/private, \\\\server\\share\\private, file:///tmp/secret',
     }));
     const unsafeSerialized = readFileSync(
       join(vault, '01-Projects/alpha/runs/research-to-work/flow-1.json'),
@@ -136,6 +136,9 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
     assert.equal(unsafeSerialized.includes('/workspace/secret.txt'), false);
     assert.equal(unsafeSerialized.includes('/opt/app/file'), false);
     assert.equal(unsafeSerialized.includes('\\\\server\\share\\secret'), false);
+    assert.equal(unsafeSerialized.includes('//server/share/secret'), false);
+    assert.equal(unsafeSerialized.includes('prefix[/workspace/secret]'), false);
+    assert.equal(unsafeSerialized.includes('file:///tmp/secret'), false);
     assert.match(unsafeSerialized, /redacted-path/u);
     assert.equal(unsafeText.nextAction?.includes('/workspace/'), false);
 

@@ -299,8 +299,24 @@ function safeRelativePath(value: unknown, label: string): string {
 }
 
 function redactAbsolutePaths(value: string): string {
-  return value.replace(
-    /(^|[\s("'=:,;])((?:[A-Za-z]:[\\/]|\\\\[^\\/\s"'`]+[\\/]|\/(?!\/))[^\s"'`]+)/gu,
+  let sanitized = value.replace(
+    /(^|[^\p{L}\p{N}_])file:\/\/[^\s"'`),\]}]+/gu,
+    '$1[redacted-path]',
+  );
+  sanitized = sanitized.replace(
+    /(^|[^\p{L}\p{N}_])[A-Za-z]:[\\/][^\s"'`),\]}]+/gu,
+    '$1[redacted-path]',
+  );
+  sanitized = sanitized.replace(
+    /(^|[^\p{L}\p{N}_])\\\\[^\\/\s"'`),\]}]+[\\/][^\s"'`),\]}]+/gu,
+    '$1[redacted-path]',
+  );
+  sanitized = sanitized.replace(
+    /(^|[^\p{L}\p{N}_])\/\/[^\s"'`),\]}]+/gu,
+    '$1[redacted-path]',
+  );
+  return sanitized.replace(
+    /(^|[^\p{L}\p{N}_/])\/(?!\/)[^\s"'`),\]}]+/gu,
     '$1[redacted-path]',
   );
 }
