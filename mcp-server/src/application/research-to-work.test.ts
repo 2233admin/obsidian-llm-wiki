@@ -804,9 +804,11 @@ test('start derives Evidence provenance from replay receipts and returns an exac
     const pathInput = startInput({
       sourceId: 'Notes/intended.md',
       sourceRevision: 'sha256:source-version',
-      source: { inputType: 'vaultPath', input: 'Notes/intended.md' },
+      source: { inputType: 'vaultPath', input: 'Notes/./intended.md' },
     });
     await createResearchToWorkCoordinator(catalog, receiptStore).start(pathInput);
+    const normalizedRegistration = catalog.calls.filter((call) => call.operation === 'source.register').at(-1);
+    assert.equal(normalizedRegistration?.params.input, 'Notes/intended.md');
     await assert.rejects(
       () => createResearchToWorkCoordinator(catalog, receiptStore).start({
         ...pathInput,

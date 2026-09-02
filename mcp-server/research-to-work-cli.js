@@ -8859,6 +8859,7 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
       const projectId3 = canonicalProjectId(resolved, canonical2.projectId);
       const sourceParams = {
         ...sourceInput,
+        ...sourceInput.input !== void 0 && sourceInputType === "vaultPath" ? { input: normalizeVaultPath(String(sourceInput.input)) } : {},
         project: projectId3,
         ...sourceInput.input === void 0 && sourceInput.id === void 0 ? { input: canonical2.sourceId, inputType: sourceInputType } : {}
       };

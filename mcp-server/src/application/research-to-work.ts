@@ -963,6 +963,7 @@ export function createResearchToWorkCoordinator(
       const projectId = canonicalProjectId(resolved, canonical.projectId);
       const sourceParams: Record<string, unknown> = {
         ...sourceInput,
+        ...(sourceInput.input !== undefined && sourceInputType === 'vaultPath' ? { input: normalizeVaultPath(String(sourceInput.input)) } : {}),
         project: projectId,
         ...(sourceInput.input === undefined && sourceInput.id === undefined ? { input: canonical.sourceId, inputType: sourceInputType } : {}),
       };
