@@ -6,10 +6,10 @@
 //
 // TS-only, no python subprocess.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Operation, OperationContext } from '../core/types.js';
-import { makeErr } from '../core/types.js';
+import { conflict, makeErr } from '../core/types.js';
 import type { VaultStore } from '../vault/store.js';
 import { projectPolicyBasePath, resultPath, touchMarkdown } from '../core/write-policy.js';
 import {
@@ -57,6 +57,27 @@ function safeSegment(value: string, label: string): string {
     throw makeErr(-32602, `${label} must be single safe path segment`);
   }
   return trimmed;
+}
+
+const ISSUE_CREATE_LOCK_TTL_MS = 30_000;
+
+function withFileLock<T>(fullPath: string, fn: () => T): T {
+  mkdirSync(dirname(fullPath), { recursive: true });
+  const lockPath = `${fullPath}.lock`;
+  try {
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }), { encoding: 'utf8', flag: 'wx' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    const ageMs = existsSync(lockPath) ? Date.now() - statSync(lockPath).mtimeMs : ISSUE_CREATE_LOCK_TTL_MS + 1;
+    if (ageMs < ISSUE_CREATE_LOCK_TTL_MS) throw conflict(`Lock conflict on ${fullPath}`);
+    rmSync(lockPath, { force: true });
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, timestamp: Date.now() }), { encoding: 'utf8', flag: 'wx' });
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lockPath, { force: true });
+  }
 }
 
 // slug = lowercase-kebab of an id leaf. Mirrors the rhizome id contract second
@@ -853,45 +874,49 @@ export function makeProjectOps(vaultPath: string, options: { store?: VaultStore 
       handler: async (ctx, params) => {
         const project = existingProjectKey(vaultPath, params.project);
         const idempotencyKey = typeof params.idempotencyKey === 'string' ? params.idempotencyKey.trim() : '';
-        if (idempotencyKey) {
-          const existing = scanProjectWorkNotes(vaultPath, store).find(
-            (note) => note.entity?.startsWith(`project/${project}/issue/`)
-              && note.raw['research-to-work-fingerprint'] === idempotencyKey,
-          );
-          if (existing?.entity) {
-            const slug = existing.entity.split('/').at(-1)!;
-            return { ok: true, entity: existing.entity, id: `${project}/${slug}`, slug, path: existing.note_id, idempotentReplay: true };
+        const create = () => {
+          if (idempotencyKey) {
+            const existing = scanProjectWorkNotes(vaultPath, store).find(
+              (note) => note.entity?.startsWith(`project/${project}/issue/`)
+                && note.raw['research-to-work-fingerprint'] === idempotencyKey,
+            );
+            if (existing?.entity) {
+              const slug = existing.entity.split('/').at(-1)!;
+              return { ok: true, entity: existing.entity, id: `${project}/${slug}`, slug, path: existing.note_id, idempotentReplay: true };
+            }
           }
-        }
-        const title = String(params.title ?? '').trim();
-        if (!title) throw makeErr(-32602, 'title required');
-        const baseSlug = slugify(typeof params.slug === 'string' && params.slug.trim() ? params.slug : title);
-        if (!baseSlug) throw makeErr(-32602, 'could not derive a valid slug from title/slug');
-        const slug = uniqueSlug(vaultPath, project, baseSlug, store);
-        const description = oneLine(typeof params.summary === 'string' && params.summary.trim() ? params.summary : title);
-        const review = params.review === 'draft' ? 'draft' : 'reviewed';
-        const fields: IssueFields = {
-          slug,
-          project,
-          state: normalizeStateParam(params.state, STATE_TODO),
-          review,
-          priority: normalizePriorityParam(params.priority, 0),
-          description,
-          blockedBy: normalizeEntityList(params.blocked_by),
-          assignee:
-            typeof params.assignee === 'string' && params.assignee.trim() ? params.assignee.trim() : actorFromContext(ctx),
-          lastVerified: isoDate(),
-          extra: idempotencyKey ? { 'research-to-work-fingerprint': idempotencyKey } : {},
-          status: 'active',
+          const title = String(params.title ?? '').trim();
+          if (!title) throw makeErr(-32602, 'title required');
+          const baseSlug = slugify(typeof params.slug === 'string' && params.slug.trim() ? params.slug : title);
+          if (!baseSlug) throw makeErr(-32602, 'could not derive a valid slug from title/slug');
+          const slug = uniqueSlug(vaultPath, project, baseSlug, store);
+          const description = oneLine(typeof params.summary === 'string' && params.summary.trim() ? params.summary : title);
+          const review = params.review === 'draft' ? 'draft' : 'reviewed';
+          const fields: IssueFields = {
+            slug,
+            project,
+            state: normalizeStateParam(params.state, STATE_TODO),
+            review,
+            priority: normalizePriorityParam(params.priority, 0),
+            description,
+            blockedBy: normalizeEntityList(params.blocked_by),
+            assignee:
+              typeof params.assignee === 'string' && params.assignee.trim() ? params.assignee.trim() : actorFromContext(ctx),
+            lastVerified: isoDate(),
+            extra: idempotencyKey ? { 'research-to-work-fingerprint': idempotencyKey } : {},
+            status: 'active',
+          };
+          // The body's first non-blank line is the Kanban card label -> default it to
+          // the human title (NOT the metadata description), with the title as the
+          // headline and any explicit body appended.
+          const body =
+            typeof params.body === 'string' && params.body.trim() ? `${title}\n\n${params.body.trim()}` : title;
+          const path = issuePath(project, slug);
+          writeVaultBytes(vaultPath, path, renderIssueNote(fields, body), store);
+          return { ok: true, entity: issueEntity(project, slug), id: `${project}/${slug}`, slug, path };
         };
-        // The body's first non-blank line is the Kanban card label -> default it to
-        // the human title (NOT the metadata description), with the title as the
-        // headline and any explicit body appended.
-        const body =
-          typeof params.body === 'string' && params.body.trim() ? `${title}\n\n${params.body.trim()}` : title;
-        const path = issuePath(project, slug);
-        writeVaultBytes(vaultPath, path, renderIssueNote(fields, body), store);
-        return { ok: true, entity: issueEntity(project, slug), id: `${project}/${slug}`, slug, path };
+        const lockPath = join(issuesRoot(project), '.issue-create');
+        return store ? store.withLock(lockPath, create) : withFileLock(join(vaultPath, lockPath), create);
       },
     },
     {

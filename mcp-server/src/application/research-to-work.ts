@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -593,10 +594,38 @@ function normalizeProjectId(value: unknown): string {
   }
   return `project/${slug}`;
 }
+function isContainedPath(root: string, target: string): boolean {
+  const relation = relative(root, target).replaceAll('\\', '/');
+  return relation === '' || (relation !== '..' && !relation.startsWith('../') && !/^[A-Za-z]:/u.test(relation));
+}
+
+function assertReceiptPathSafe(vaultPath: string, path: string): void {
+  let root: string;
+  try {
+    root = realpathSync(vaultPath);
+  } catch {
+    throw new Error('Research-to-Work receipt vault root is unavailable');
+  }
+  let probe = path;
+  while (!existsSync(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) throw new Error('Research-to-Work receipt path is unavailable');
+    probe = parent;
+  }
+  if (!isContainedPath(root, realpathSync(probe))) {
+    throw new Error('Research-to-Work receipt path escapes the vault');
+  }
+  if (existsSync(path) && !isContainedPath(root, realpathSync(path))) {
+    throw new Error('Research-to-Work receipt path escapes the vault');
+  }
+}
+
 
 function receiptPath(vaultPath: string, projectSlug: string, flowId: string): string {
   const flowSegment = flowFileSegment(flowId, projectSlug);
-  return join(vaultPath, RECEIPT_ROOT, projectSlug, 'runs', RECEIPT_NAMESPACE, `${flowSegment}.json`);
+  const path = join(vaultPath, RECEIPT_ROOT, projectSlug, 'runs', RECEIPT_NAMESPACE, `${flowSegment}.json`);
+  assertReceiptPathSafe(vaultPath, path);
+  return path;
 }
 
 function flowFileSegment(flowId: unknown, projectSlug: string): string {

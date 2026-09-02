@@ -737,7 +737,23 @@ function promotionCitations(value: unknown): string[] {
   return value.map((item, index) => {
     if (typeof item !== 'string') throw badRequest(`citations[${index}] must be a string`);
     const citation = item.trim();
-    const target = citation.split('#', 1)[0] ?? '';
+    const fragmentIndex = citation.indexOf('#');
+    const target = fragmentIndex < 0 ? citation : citation.slice(0, fragmentIndex);
+    const fragment = fragmentIndex < 0 ? '' : citation.slice(fragmentIndex + 1);
+    let decodedFragment: string;
+    let fragmentParams: Array<readonly [string, string]>;
+    try {
+      decodedFragment = decodePromotionUriComponent(fragment);
+      fragmentParams = decodePromotionUriParams(fragment);
+    } catch {
+      throw badRequest(`citations[${index}] must be a safe citation target`);
+    }
+    if (
+      fragmentParams.some(([key, entryValue]) => isSensitivePromotionQueryKey(key) || containsSensitivePromotionValue(entryValue) || containsSensitivePromotionValue(`${key}=${entryValue}`))
+      || containsSensitivePromotionValue(decodedFragment)
+    ) {
+      throw badRequest(`citations[${index}] must not contain credential-bearing fragments`);
+    }
     if (
       !citation
       || citation.length > MAX_PROMOTION_CITATION_LENGTH

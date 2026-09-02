@@ -99,6 +99,7 @@ test('promotion rejects agent reviewers, stale hashes, missing apply, invalid ci
     await assert.rejects(() => invoke({ citations: ['../private'] }), /citation/u);
     await assert.rejects(() => invoke({ citations: ['https://example.com/evidence'] }), /citation/u);
     await assert.rejects(() => invoke({ citations: ['00-Inbox//Evidence/result.md'] }), /citation/u);
+    await assert.rejects(() => invoke({ citations: ['00-Inbox/Evidence/result.md#token=SECRET'] }), /citation/u);
     await assert.rejects(() => invoke({ recordId: '../escape' }), /safe path segment/u);
     await assert.rejects(() => invoke({ slug: '../escape' }), /slug/u);
     await operation.handler(context(vault), { ...basePromotion, recordId, expectedContentHash: contentHash });

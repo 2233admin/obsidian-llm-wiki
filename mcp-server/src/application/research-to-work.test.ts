@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -164,6 +165,21 @@ test('receipt store rejects canonical and fallback flow IDs sharing one path', (
     assert.equal(store.read(canonical.flowId)?.flowId, canonical.flowId);
   } finally {
     rmSync(vault, { recursive: true, force: true });
+  }
+});
+test('receipt store rejects symlinked receipt roots outside the vault', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-receipt-symlink-'));
+  const outside = mkdtempSync(join(tmpdir(), 'research-to-work-receipt-outside-'));
+  try {
+    const receiptRoot = join(vault, '01-Projects', 'alpha', 'runs');
+    mkdirSync(receiptRoot, { recursive: true });
+    symlinkSync(outside, join(receiptRoot, 'research-to-work'), 'junction');
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    assert.throws(() => store.write(receipt()), /escapes the vault/u);
+    assert.equal(readdirSync(outside).length, 0);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });
 test('staged sidecars retain exact flow identity after receipt deletion', () => {
