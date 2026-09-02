@@ -141,8 +141,9 @@ function filenameTimestamp(now: string): string {
   return now.replace(/[:.]/g, '-');
 }
 
-function decisionPath(project: string | undefined, actor: string, title: string, now: string): string {
-  return `${decisionBasePath(project, actor)}/${filenameTimestamp(now)}-${slugify(title)}.md`;
+function decisionPath(project: string | undefined, actor: string, title: string, now: string, idempotencyKey?: string): string {
+  const suffix = idempotencyKey && /^[A-Za-z0-9:_-]{1,128}$/u.test(idempotencyKey) ? `research-to-work-${idempotencyKey.replace(/[^A-Za-z0-9_-]/gu, '').slice(0, 96)}` : filenameTimestamp(now);
+  return `${decisionBasePath(project, actor)}/${suffix}-${slugify(title)}.md`;
 }
 
 function normalizeVaultRelPath(path: string): string {
@@ -188,7 +189,7 @@ function decisionMarkdown(
   const sourceClient = source.client ?? 'unknown';
   const threadId = source.threadId ?? process.env.CODEX_THREAD_ID ?? '';
   const tags = normalizeList(params.tags);
-  const path = decisionPath(project, actor, title, now);
+  const path = decisionPath(project, actor, title, now, typeof params.idempotencyKey === 'string' ? params.idempotencyKey : undefined);
   const content = [
     '---',
     'llmwiki-memory: decision',
@@ -200,6 +201,7 @@ function decisionMarkdown(
     `captured-at: ${yamlString(now)}`,
     `source-client: ${yamlString(sourceClient)}`,
     `thread-id: ${yamlString(threadId)}`,
+    `operation-fingerprint: ${yamlString(typeof params.idempotencyKey === 'string' ? params.idempotencyKey : '')}`,
     `tags: ${yamlList(tags)}`,
     source.url ? `source-url: ${yamlString(source.url)}` : 'source-url: null',
     '---',
@@ -333,16 +335,19 @@ export function makeConversationOps(vaultPath: string): Operation[] {
         excerpts: { type: 'array', required: false, description: 'Selected conversation excerpts, not full transcript' },
         tags: { type: 'array', required: false, description: 'Tags for retrieval and filtering' },
         source: { type: 'object', required: false, description: 'Optional source metadata object, e.g. {client, threadId, url}' },
+        idempotencyKey: { type: 'string', required: false, description: 'Stable operation fingerprint for retry reconciliation' },
         dryRun: { type: 'boolean', required: false, default: false, description: 'Preview without writing (default: false)' },
       },
       handler: async (ctx, params) => {
-        const now = new Date().toISOString();
-        const { path, content } = decisionMarkdown(vaultPath, ctx, params, now);
+        const { path, content } = decisionMarkdown(vaultPath, ctx, params, new Date().toISOString());
         const dryRun = (params.dryRun as boolean | undefined) ?? false;
         if (!dryRun) {
           const fullPath = ensureInsideVault(vaultPath, path);
           mkdirSync(dirname(fullPath), { recursive: true });
-          withFileLock(fullPath, () => writeFileSync(fullPath, content, { encoding: 'utf-8', flag: 'wx' }));
+          const key = typeof params.idempotencyKey === 'string' ? params.idempotencyKey.trim() : '';
+          if (!(key && existsSync(fullPath) && readFileSync(fullPath, 'utf8').includes(`operation-fingerprint: "${key}"`))) {
+            withFileLock(fullPath, () => writeFileSync(fullPath, content, { encoding: 'utf-8', flag: 'wx' }));
+          }
         }
         return {
           ok: true,

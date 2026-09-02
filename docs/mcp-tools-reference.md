@@ -583,6 +583,7 @@ Capture an AI conversation decision as append-only Markdown memory with summary,
 - `excerpts` (array, optional) — Selected conversation excerpts, not full transcript
 - `tags` (array, optional) — Tags for retrieval and filtering
 - `source` (object, optional) — Optional source metadata object, e.g. {client, threadId, url}
+- `idempotencyKey` (string, optional) — Stable operation fingerprint for retry reconciliation
 - `dryRun` (boolean, optional, default: `false`) — Preview without writing (default: false)
 
 ### `conversation.decision.get`
@@ -1504,9 +1505,9 @@ Create a work-OS issue note under 01-Projects/<project>/issues/<slug>.md. Defaul
 - `body` (string, optional) — Detailed issue body (first non-blank line is the card label)
 - `state` (string, optional) — Work state: backlog|todo|in-progress|done|canceled (default todo)
 - `review` (string, optional, enum: `reviewed` | `draft`) — Review axis (default reviewed = authoritative)
-- `priority` (string, optional) — Priority as a string: int "0".."4" (1=urgent..4=low, 0=none) or word urgent/high/medium/low/none. Stored as the int.
-- `assignee` (string, optional) — Actor or human owner
 - `blocked_by` (array, optional) — Blocking entity refs (project/<proj>/issue/<slug>)
+- `idempotencyKey` (string, optional) — Stable operation fingerprint for retry reconciliation
+- `assignee` (string, optional) — Actor or human owner
 
 ### `project.issue.get`
 

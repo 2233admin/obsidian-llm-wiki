@@ -846,12 +846,23 @@ export function makeProjectOps(vaultPath: string, options: { store?: VaultStore 
         body: { type: 'string', required: false, description: 'Detailed issue body (first non-blank line is the card label)' },
         state: { type: 'string', required: false, description: 'Work state: backlog|todo|in-progress|done|canceled (default todo)' },
         review: { type: 'string', required: false, enum: ['reviewed', 'draft'], description: 'Review axis (default reviewed = authoritative)' },
-        priority: { type: 'string', required: false, description: 'Priority as a string: int "0".."4" (1=urgent..4=low, 0=none) or word urgent/high/medium/low/none. Stored as the int.' },
-        assignee: { type: 'string', required: false, description: 'Actor or human owner' },
         blocked_by: { type: 'array', required: false, description: 'Blocking entity refs (project/<proj>/issue/<slug>)' },
+        idempotencyKey: { type: 'string', required: false, description: 'Stable operation fingerprint for retry reconciliation' },
+        assignee: { type: 'string', required: false, description: 'Actor or human owner' },
       },
       handler: async (ctx, params) => {
         const project = existingProjectKey(vaultPath, params.project);
+        const idempotencyKey = typeof params.idempotencyKey === 'string' ? params.idempotencyKey.trim() : '';
+        if (idempotencyKey) {
+          const existing = scanProjectWorkNotes(vaultPath, store).find(
+            (note) => note.entity?.startsWith(`project/${project}/issue/`)
+              && note.raw['research-to-work-fingerprint'] === idempotencyKey,
+          );
+          if (existing?.entity) {
+            const slug = existing.entity.split('/').at(-1)!;
+            return { ok: true, entity: existing.entity, id: `${project}/${slug}`, slug, path: existing.note_id, idempotentReplay: true };
+          }
+        }
         const title = String(params.title ?? '').trim();
         if (!title) throw makeErr(-32602, 'title required');
         const baseSlug = slugify(typeof params.slug === 'string' && params.slug.trim() ? params.slug : title);
@@ -870,8 +881,8 @@ export function makeProjectOps(vaultPath: string, options: { store?: VaultStore 
           assignee:
             typeof params.assignee === 'string' && params.assignee.trim() ? params.assignee.trim() : actorFromContext(ctx),
           lastVerified: isoDate(),
+          extra: idempotencyKey ? { 'research-to-work-fingerprint': idempotencyKey } : {},
           status: 'active',
-          extra: {},
         };
         // The body's first non-blank line is the Kanban card label -> default it to
         // the human title (NOT the metadata description), with the title as the

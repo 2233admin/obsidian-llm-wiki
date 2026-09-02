@@ -42,7 +42,8 @@ const RESEARCH_RECORDS_DIR = 'research/records';
 const KNOWLEDGE_DIR = 'knowledge';
 const PROMOTION_SCHEMA = 'project-knowledge-promotion/v1' as const;
 const MAX_PROMOTION_TITLE = 256;
-const MAX_PROMOTION_CITATIONS = 64;
+const MAX_PROMOTION_CITATIONS = 16;
+const MAX_PROMOTION_SOURCES = 32;
 const MAX_PROMOTION_CITATION_LENGTH = 1024;
 const MAX_PROMOTION_RECEIPT_BYTES = 16 * 1024;
 
@@ -321,7 +322,6 @@ function promoteProjectKnowledge(
   if (!found) throw notFound(`Research record not found: ${recordId}`);
   const current = found.record;
   if (current.contentHash !== expectedContentHash) throw conflict('Research draft content hash is stale');
-
   const path = `10-Projects/${project.slug}/${KNOWLEDGE_DIR}/${slug}.md`;
   const fingerprint = sha256(canonicalJson({
     projectId: project.projectId,
@@ -338,6 +338,11 @@ function promoteProjectKnowledge(
       throw conflict('Research draft already has a different promotion; changed replay inputs are rejected');
     }
     return promotionResult(prior, true);
+  }
+  for (const citation of citations) {
+    const target = citation.split('#', 1)[0]!;
+    const evidence = snapshotText(vaultPath, store, target);
+    if (!evidence.exists || !evidence.content?.trim()) throw notFound(`Citation target is missing or not searchable: ${target}`);
   }
   if (current.reviewStatus !== 'draft' && current.reviewStatus !== 'reviewed') {
     throw conflict('Research draft is already promoted or has an unsupported review status');
@@ -363,10 +368,24 @@ function promoteProjectKnowledge(
   }
   const previousKnowledge = snapshotText(vaultPath, store, path);
   const previousDraft = snapshotText(vaultPath, store, found.path);
-  if (previousKnowledge.exists) throw conflict(`Project knowledge destination already exists: ${path}`);
+  const expectedKnowledge = renderProjectKnowledge(receipt, current);
+  if (previousKnowledge.exists) {
+    const exactPromotion = previousKnowledge.content === expectedKnowledge
+      || Boolean(previousKnowledge.content?.includes(`promotion-fingerprint: ${yamlScalar(fingerprint)}`)
+        && previousKnowledge.content.includes(`source-record: ${yamlScalar(found.path)}`)
+        && previousKnowledge.content.includes(`project-id: ${yamlScalar(project.projectId)}`)
+        && previousKnowledge.content.includes(`reviewed-by: ${yamlScalar(reviewer)}`));
+    if (!exactPromotion) throw conflict(`Project knowledge destination already exists: ${path}`);
+    writeJson(vaultPath, store, found.path, {
+      ...current,
+      reviewStatus: 'promoted',
+      promotionReceipt: receipt,
+    });
+    return promotionResult(receipt, true);
+  }
 
   try {
-    writeText(vaultPath, store, path, renderProjectKnowledge(receipt, current));
+    writeText(vaultPath, store, path, expectedKnowledge);
     writeJson(vaultPath, store, found.path, {
       ...current,
       reviewStatus: 'promoted',
@@ -417,13 +436,21 @@ function findResearchRecord(
 }
 
 function renderProjectKnowledge(receipt: PromotionReceipt, record: PromotableResearchRecord): string {
+  const sources = Array.isArray(record.sources)
+    ? record.sources.filter((item): item is string => typeof item === 'string').slice(0, MAX_PROMOTION_SOURCES)
+    : [];
+  const provenance = (prefix: string): string | undefined => sources.find((item) => item.startsWith(prefix))?.slice(prefix.length);
   const lines = [
     '---',
     'llmwiki_type: project_knowledge',
     `project-id: ${yamlScalar(receipt.projectId)}`,
     `reviewed-by: ${yamlScalar(receipt.reviewer)}`,
     `reviewed-at: ${yamlScalar(receipt.promotedAt)}`,
+    `promotion-fingerprint: ${yamlScalar(receipt.fingerprint)}`,
     `source-record: ${yamlScalar(receipt.sourceRecordPath)}`,
+    `decision-path: ${yamlScalar(provenance('decision-path:') ?? '')}`,
+    `work-item-id: ${yamlScalar(provenance('work-item-id:') ?? '')}`,
+    `work-run-id: ${yamlScalar(provenance('work-run-id:') ?? '')}`,
     'citations:',
     ...receipt.citations.map((citation) => `  - ${JSON.stringify(citation)}`),
     '---',
@@ -431,6 +458,11 @@ function renderProjectKnowledge(receipt: PromotionReceipt, record: PromotableRes
     `# ${receipt.title.replace(/[\r\n]+/gu, ' ')}`,
     '',
   ];
+  appendKnowledgeSection(lines, 'Source and evidence', [provenance('source:') ?? '', provenance('evidence:') ?? '', ...receipt.citations]);
+  appendKnowledgeSection(lines, 'Query provenance', [provenance('query-fingerprint:') ?? '']);
+  appendKnowledgeSection(lines, 'Decision path', [provenance('decision-path:') ?? '']);
+  appendKnowledgeSection(lines, 'Work provenance', [provenance('work-item-id:') ?? '', provenance('work-run-id:') ?? '']);
+  appendKnowledgeSection(lines, 'Source record', [receipt.sourceRecordPath]);
   appendKnowledgeSection(lines, 'Question', record.question);
   appendKnowledgeSection(lines, 'Observations', record.observations);
   appendKnowledgeSection(lines, 'Decisions', record.decisions);

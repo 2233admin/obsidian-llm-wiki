@@ -8107,12 +8107,18 @@ var SAFE_FLOW_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 var PROMOTION_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 var MAX_FIELD_LENGTH = 512;
 var MAX_PATH_LENGTH = 1024;
-var MAX_CITATIONS = 64;
+var MAX_CITATIONS = 16;
 var MAX_DIAGNOSTICS = 32;
 var MAX_START_QUESTION_LENGTH = 2048;
+var LOCK_WAIT_MS = 5e3;
+var LOCK_POLL_MS = 5;
 function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
   const canonicalProjectId4 = normalizeProjectId(projectId3);
   const projectSlug5 = canonicalProjectId4.slice("project/".length);
+  const lock2 = (flowId, fn) => {
+    const path4 = receiptPath(vaultPath2, projectSlug5, flowId);
+    return withReceiptLock(path4, fn);
+  };
   return {
     read(flowId) {
       const path4 = receiptPath(vaultPath2, projectSlug5, flowId);
@@ -8121,34 +8127,60 @@ function createResearchToWorkReceiptStore(vaultPath2, projectId3) {
       return parseReceipt(JSON.parse(readFileSync(path4, "utf8")), canonicalProjectId4);
     },
     write(receipt2) {
-      const bounded2 = normalizeReceipt(receipt2, canonicalProjectId4, projectSlug5);
-      const path4 = receiptPath(vaultPath2, projectSlug5, bounded2.flowId);
-      const current = existsSync(path4) ? parseReceipt(JSON.parse(readFileSync(path4, "utf8")), canonicalProjectId4) : void 0;
-      if (current) {
-        assertSameIdentity(current, bounded2);
-        assertStageTransition(current.stage, bounded2.stage);
-      }
-      atomicJson(path4, bounded2);
-      return bounded2;
+      return lock2(receipt2.flowId, () => {
+        const bounded2 = normalizeReceipt(receipt2, canonicalProjectId4, projectSlug5);
+        const path4 = receiptPath(vaultPath2, projectSlug5, bounded2.flowId);
+        const current = existsSync(path4) ? parseReceipt(JSON.parse(readFileSync(path4, "utf8")), canonicalProjectId4) : void 0;
+        if (current) {
+          assertSameIdentity(current, bounded2);
+          assertStageTransition(current.stage, bounded2.stage);
+        }
+        atomicJson(path4, bounded2);
+        return bounded2;
+      });
     },
     update(flowId, expectedStage, updater) {
-      const current = this.read(flowId);
-      if (!current)
-        throw new Error(`Research-to-Work receipt not found: ${flowId}`);
-      if (current.stage !== expectedStage) {
-        throw new Error(`Research-to-Work receipt expected stage ${expectedStage}, found ${current.stage}`);
-      }
-      const proposed = updater({ ...current, citations: [...current.citations], diagnostics: current.diagnostics ? [...current.diagnostics] : void 0 });
-      const bounded2 = normalizeReceipt(proposed, canonicalProjectId4, projectSlug5);
-      if (bounded2.flowId !== current.flowId)
-        throw new Error("Research-to-Work flow ID cannot change");
-      assertSameIdentity(current, bounded2);
-      assertStageTransition(current.stage, bounded2.stage);
-      const path4 = receiptPath(vaultPath2, projectSlug5, current.flowId);
-      atomicJson(path4, bounded2);
-      return bounded2;
+      const path4 = receiptPath(vaultPath2, projectSlug5, flowId);
+      return withReceiptLock(path4, () => {
+        const current = existsSync(path4) ? parseReceipt(JSON.parse(readFileSync(path4, "utf8")), canonicalProjectId4) : void 0;
+        if (!current)
+          throw new Error(`Research-to-Work receipt not found: ${flowId}`);
+        if (current.stage !== expectedStage) {
+          throw new Error(`Research-to-Work receipt expected stage ${expectedStage}, found ${current.stage}`);
+        }
+        const proposed = updater({ ...current, citations: [...current.citations], diagnostics: current.diagnostics ? [...current.diagnostics] : void 0 });
+        const bounded2 = normalizeReceipt(proposed, canonicalProjectId4, projectSlug5);
+        if (bounded2.flowId !== current.flowId)
+          throw new Error("Research-to-Work flow ID cannot change");
+        assertSameIdentity(current, bounded2);
+        assertStageTransition(current.stage, bounded2.stage);
+        atomicJson(path4, bounded2);
+        return bounded2;
+      });
     }
   };
+}
+function withReceiptLock(path4, fn) {
+  mkdirSync(dirname(path4), { recursive: true });
+  const lockPath = `${path4}.lock`;
+  const started = Date.now();
+  while (true) {
+    try {
+      mkdirSync(lockPath);
+      break;
+    } catch (error2) {
+      if (error2.code !== "EEXIST" || Date.now() - started >= LOCK_WAIT_MS) {
+        throw new Error(`Research-to-Work receipt lock unavailable: ${path4}`, { cause: error2 });
+      }
+      const atomics = new Int32Array(new SharedArrayBuffer(4));
+      Atomics.wait(atomics, 0, 0, LOCK_POLL_MS);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lockPath, { recursive: true, force: true });
+  }
 }
 function canonicalizeResearchToWorkStartInput(input) {
   const projectId3 = normalizeProjectId(input.projectId);
@@ -8241,6 +8273,11 @@ function normalizeReceipt(value, canonicalProjectId4, projectSlug5) {
     const item = value[field2];
     if (item !== void 0)
       bounded2[field2] = boundedText(item, field2, MAX_FIELD_LENGTH);
+  }
+  if (value.failedStage !== void 0) {
+    if (!Object.keys(NEXT_STAGE).includes(value.failedStage))
+      throw new Error("Invalid Research-to-Work failed stage");
+    bounded2.failedStage = value.failedStage;
   }
   for (const field2 of ["sourcePath", "evidencePath", "decisionPath", "workRunPath", "researchDraftPath", "promotedKnowledgePath"]) {
     const item = value[field2];
@@ -8342,9 +8379,12 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
       if (current && current.stage === stage && stage !== "promoted") {
         receiptStore.update(flowId, stage, (item) => ({
           ...item,
+          failedStage: stage,
+          stage: "failed",
           diagnostics: [...item.diagnostics ?? [], message].slice(-MAX_DIAGNOSTICS),
           lastOperation: "failed",
-          nextAction: "Inspect the bounded diagnostic and retry the first incomplete stage."
+          nextAction: `Recovery required: retry ${stage} with the original bounded inputs; inspect before replaying owner effects.`,
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
         }));
       }
     } catch {
@@ -8408,7 +8448,7 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
       const sourceParams = {
         ...sourceInput,
         project: projectId3,
-        ...sourceInput.input === void 0 && sourceInput.id === void 0 ? { input: canonical2.sourceId, inputType: "vaultPath" } : {}
+        ...sourceInput.input === void 0 && sourceInput.id === void 0 ? { input: canonical2.sourceId, inputType: sourceInputType } : {}
       };
       const registered = asRecord(await invoke("source.register", sourceParams));
       const sourceId2 = textId(registered.id ?? registered.sourceId ?? canonical2.sourceId, "source ID");
@@ -8458,20 +8498,45 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
         nextAction: "Capture an explicit decision with decide.",
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       });
-      return result(persisted, { projectId: projectId3, sourceId: sourceId2, ingestRunId: runId });
+      return result(persisted, {
+        projectId: projectId3,
+        sourceId: sourceId2,
+        ingestRunId: runId,
+        ...query2
+      });
     } catch (error2) {
+      if (!receiptStore.read(provisionalFlowId)) {
+        try {
+          receiptStore.write({
+            schemaVersion: SCHEMA_VERSION,
+            flowId: provisionalFlowId,
+            projectId: canonical2.projectId,
+            stage: "awaiting_decision",
+            inputFingerprint: fingerprintResearchToWorkInput(canonical2),
+            sourceId: canonical2.sourceId,
+            sourceRevision: String(canonical2.sourceRevision),
+            citations: [],
+            updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+          });
+        } catch {
+        }
+      }
       return fail13(provisionalFlowId, "awaiting_decision", error2);
     }
   };
   const decide = async (flowId, input) => {
-    const current = receiptStore.read(flowId);
+    let current = receiptStore.read(flowId);
     if (!current)
       throw new Error(`Research-to-Work receipt not found: ${flowId}`);
+    if (current.stage === "failed" && current.failedStage === "awaiting_decision") {
+      receiptStore.update(flowId, "failed", (item) => ({ ...item, stage: "awaiting_decision", failedStage: void 0, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }));
+      current = receiptStore.read(flowId);
+    }
     if (current.stage === "awaiting_work")
       return replay(current);
+    const suppliedRevision = input.sourceRevision;
     if (current.stage !== "awaiting_decision")
       throw new Error(`Research-to-Work flow expected stage awaiting_decision, found ${current.stage}`);
-    const suppliedRevision = input.sourceRevision;
     if (suppliedRevision !== void 0 && canonicalSourceRevision(suppliedRevision) !== current.sourceRevision)
       throw new Error("Source revision is stale");
     if (input.queryFingerprint !== void 0 && input.queryFingerprint !== current.queryFingerprint)
@@ -8479,13 +8544,42 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
     if (!current.evidencePath || !current.ingestRunId)
       throw new Error("Research-to-Work evidence provenance is incomplete");
     const nextAction2 = requiredInputText(input.nextAction ?? firstListItem(input.actions), "next action");
+    const title = requiredInputText(input.title, "decision title");
+    const decisionFingerprint = fingerprintRecoveryValue({
+      flowId,
+      projectId: current.projectId,
+      sourceId: current.sourceId,
+      sourceRevision: current.sourceRevision,
+      queryFingerprint: current.queryFingerprint,
+      title,
+      summary: input.summary,
+      decision: input.decision,
+      why: input.why,
+      nextAction: nextAction2
+    });
     try {
+      if (suppliedRevision !== void 0 || input.queryFingerprint !== void 0) {
+        const source = asRecord(await invoke("source.get", { id: current.sourceId }));
+        const ownerRevision = canonicalSourceRevision(source.sourceRevision ?? source.sourceVersion ?? source.revision);
+        if (ownerRevision !== current.sourceRevision)
+          throw new Error("Source revision changed since research; decision capture is rejected");
+        const refreshed = asRecord(await invoke("query.answer", {
+          query: typeof input.question === "string" ? input.question : current.sourceId
+        }));
+        const refreshedCitations = citationPaths(refreshed.citations);
+        if (queryFingerprint(refreshed, current.sourceId, refreshedCitations) !== current.queryFingerprint) {
+          throw new Error("Query evidence changed since research; decision capture is rejected");
+        }
+        if (!hasEvidenceCitation(refreshedCitations, current.evidencePath))
+          throw new Error("Current query no longer cites the local Evidence Note");
+      }
       let decisionPath2 = current.decisionPath;
       if (!decisionPath2) {
         const refs3 = provenanceRefs(current);
         const captured = asRecord(await invoke("conversation.decision.capture", {
           project: current.projectId,
-          title: requiredInputText(input.title, "decision title"),
+          idempotencyKey: decisionFingerprint,
+          title,
           summary: input.summary,
           decision: input.decision,
           why: input.why,
@@ -8514,7 +8608,8 @@ function createResearchToWorkCoordinator(catalog, receiptStore) {
         const refs3 = provenanceRefs(latest2);
         issueResult = asRecord(await invoke("project.issue.create", {
           project: latest2.projectId,
-          title: requiredInputText(input.title, "issue title"),
+          idempotencyKey: decisionFingerprint,
+          title,
           summary: input.summary,
           body: `${nextAction2}
 
@@ -8639,8 +8734,8 @@ Provenance: ${refs3.join(", ")}`,
           workRunId: stored.workRunId,
           outputClass: "work-state-transition",
           payload: { operation: "project.issue.update", params: { project: stored.projectId, slug: stored.workItemId.split("/").at(-1), state: "done" } },
-          citations: [...stored.citations, ...evidence],
-          provenance: provenanceRefs(stored),
+          citations: [.../* @__PURE__ */ new Set([...stored.citations, ...evidence])].slice(0, MAX_CITATIONS),
+          provenance: provenanceChain(stored),
           producedAt: (/* @__PURE__ */ new Date()).toISOString()
         };
         const output = { ...material, fingerprint: fingerprintRecoveryValue(material) };
@@ -8676,10 +8771,20 @@ Provenance: ${refs3.join(", ")}`,
       }
       const latest2 = receiptStore.read(flowId);
       const recordId = `research-to-work-${latest2.flowId.split("/").at(-1)}`;
+      const provenance = provenanceChain(latest2);
+      const sources = [
+        ...provenance,
+        `source:${latest2.sourcePath ?? latest2.sourceId}`,
+        `evidence:${latest2.evidencePath}`,
+        `query-fingerprint:${latest2.queryFingerprint ?? ""}`,
+        `decision-path:${latest2.decisionPath ?? ""}`,
+        `work-item-id:${latest2.workItemId ?? ""}`,
+        `work-run-id:${latest2.workRunId ?? ""}`
+      ].filter((item) => item.endsWith(":") === false).slice(0, MAX_CITATIONS + 8);
       const saved = asRecord(await invoke("memory.research.record.save", {
         project: latest2.projectId,
         recordId,
-        sources: provenanceRefs(latest2),
+        sources,
         observations: [summary, ...evidence, knowledge.summary, knowledge.body].filter((item) => typeof item === "string" && item.trim().length > 0),
         decisions: knowledge.decision ? [knowledge.decision] : void 0,
         uncertainties: knowledge.uncertainties,
@@ -8765,7 +8870,8 @@ Provenance: ${refs3.join(", ")}`,
     const diagnostics3 = [...current.diagnostics ?? []];
     const read = async (key, operation, params) => {
       try {
-        records[key] = await invoke(operation, params);
+        const value = await invoke(operation, params);
+        records[key] = value && typeof value === "object" && !Array.isArray(value) && typeof params.path === "string" && value.path === void 0 ? { ...value, path: params.path } : value;
       } catch (error2) {
         diagnostics3.push(boundedDiagnostic(error2));
       }
@@ -8773,16 +8879,30 @@ Provenance: ${refs3.join(", ")}`,
     await read("source", "source.get", { id: current.sourceId });
     if (current.ingestRunId)
       await read("ingest", "source.ingest.inspect", { runId: current.ingestRunId });
+    if (current.evidencePath)
+      await read("evidence", "vault.read", { path: current.evidencePath });
     if (current.decisionPath)
-      records.decision = { path: current.decisionPath, flowId: current.flowId };
+      await read("decision", "conversation.decision.get", { path: current.decisionPath });
     if (current.workItemId)
       await read("issue", "project.issue.get", { project: current.projectId, slug: current.workItemId.split("/").at(-1) });
     if (current.workRunId && current.agentId)
       await read("workRun", "workflow.agent.doctor", { project: current.projectId, agent: current.agentId, work_run_id: current.workRunId });
     if (current.researchDraftPath)
-      records.draft = { path: current.researchDraftPath, contentHash: current.draftContentHash, flowId: current.flowId };
+      await read("draft", "vault.read", { path: current.researchDraftPath });
     if (current.promotedKnowledgePath)
-      records.promotedKnowledge = { path: current.promotedKnowledgePath, flowId: current.flowId };
+      await read("promotedKnowledge", "vault.read", { path: current.promotedKnowledgePath });
+    for (const [key, path4] of [
+      ["decision", current.decisionPath],
+      ["draft", current.researchDraftPath],
+      ["promotedKnowledge", current.promotedKnowledgePath]
+    ]) {
+      if (!path4)
+        diagnostics3.push(`missing_${key}_path`);
+    }
+    if (!current.evidencePath)
+      diagnostics3.push("missing_evidence_path");
+    if (!current.queryFingerprint)
+      diagnostics3.push("missing_query_fingerprint");
     records.diagnostics = { flowId: current.flowId, items: diagnostics3.slice(-MAX_DIAGNOSTICS) };
     records.nextAction = { flowId: current.flowId, value: current.nextAction };
     return result({ ...current, diagnostics: diagnostics3.slice(-MAX_DIAGNOSTICS) }, { records, diagnostics: diagnostics3.slice(-MAX_DIAGNOSTICS) });
@@ -8793,6 +8913,21 @@ Provenance: ${refs3.join(", ")}`,
       throw new Error(`Research-to-Work receipt not found: ${flowId}`);
     if (current.stage === "promoted")
       return inspect(flowId);
+    if (current.stage === "failed") {
+      const failedStage = current.failedStage ?? "awaiting_decision";
+      if (failedStage === "awaiting_verification" && pendingVerifications.has(flowId)) {
+        receiptStore.update(flowId, "failed", (item) => ({ ...item, stage: "awaiting_verification", failedStage: void 0, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }));
+        return verify(flowId, { agent: current.agentId, summary: "", evidence: [], resume: true });
+      }
+      return result(current, {
+        recovery: {
+          status: failedStage === "awaiting_promotion" ? "inspect_required" : "input_required",
+          failedStage,
+          required: failedStage === "awaiting_decision" ? ["title", "nextAction"] : failedStage === "awaiting_verification" ? ["summary", "evidence"] : [],
+          message: current.nextAction ?? `Previous ${failedStage} attempt failed; inspect diagnostics before retrying.`
+        }
+      });
+    }
     if (current.stage === "awaiting_decision" && current.decisionPath && current.nextAction) {
       return decide(flowId, { title: current.nextAction, nextAction: current.nextAction });
     }
@@ -8800,6 +8935,15 @@ Provenance: ${refs3.join(", ")}`,
       return startWork(flowId, { agent: current.agentId, objective: current.nextAction });
     }
     if (current.stage === "awaiting_verification" && current.leaveReceiptFingerprint && current.leaveReceiptFingerprint !== "outcome-unknown" && current.verificationFingerprint) {
+      if (!pendingVerifications.has(flowId)) {
+        return result(current, {
+          recovery: {
+            status: "input_required",
+            required: ["summary", "evidence"],
+            message: "Leave succeeded but verification draft input is unavailable in this process; provide verify summary and evidence again."
+          }
+        });
+      }
       return verify(flowId, { agent: current.agentId, summary: "", evidence: [], resume: true });
     }
     if (current.stage === "awaiting_promotion")
@@ -8898,6 +9042,19 @@ function provenanceRefs(receipt2) {
     ...receipt2.decisionPath ? [receipt2.decisionPath] : [],
     ...receipt2.workItemId ? [receipt2.workItemId] : [],
     ...receipt2.workRunId ? [receipt2.workRunId] : []
+  ])].slice(0, MAX_CITATIONS);
+}
+function provenanceChain(receipt2) {
+  return [.../* @__PURE__ */ new Set([
+    `source:${receipt2.sourceId}`,
+    ...receipt2.sourcePath ? [`source-path:${receipt2.sourcePath}`] : [],
+    ...receipt2.ingestRunId ? [`ingest:${receipt2.ingestRunId}`] : [],
+    ...receipt2.evidencePath ? [`evidence:${receipt2.evidencePath}`] : [],
+    ...receipt2.queryFingerprint ? [`query-fingerprint:${receipt2.queryFingerprint}`] : [],
+    ...receipt2.citations,
+    ...receipt2.decisionPath ? [`decision-path:${receipt2.decisionPath}`] : [],
+    ...receipt2.workItemId ? [`work-item-id:${receipt2.workItemId}`] : [],
+    ...receipt2.workRunId ? [`work-run-id:${receipt2.workRunId}`] : []
   ])].slice(0, MAX_CITATIONS);
 }
 function queryFingerprint(query2, question, citations) {
@@ -21011,7 +21168,8 @@ var RESEARCH_RECORDS_DIR = "research/records";
 var KNOWLEDGE_DIR = "knowledge";
 var PROMOTION_SCHEMA = "project-knowledge-promotion/v1";
 var MAX_PROMOTION_TITLE = 256;
-var MAX_PROMOTION_CITATIONS = 64;
+var MAX_PROMOTION_CITATIONS = 16;
+var MAX_PROMOTION_SOURCES = 32;
 var MAX_PROMOTION_CITATION_LENGTH = 1024;
 var MAX_PROMOTION_RECEIPT_BYTES = 16 * 1024;
 function persistWorkRunOutputDraft(vaultPath2, store, output, actor2) {
@@ -21247,6 +21405,12 @@ function promoteProjectKnowledge(vaultPath2, store, _ctx, params) {
     }
     return promotionResult(prior, true);
   }
+  for (const citation of citations) {
+    const target = citation.split("#", 1)[0];
+    const evidence = snapshotText(vaultPath2, store, target);
+    if (!evidence.exists || !evidence.content?.trim())
+      throw notFound(`Citation target is missing or not searchable: ${target}`);
+  }
   if (current.reviewStatus !== "draft" && current.reviewStatus !== "reviewed") {
     throw conflict("Research draft is already promoted or has an unsupported review status");
   }
@@ -21270,10 +21434,20 @@ function promoteProjectKnowledge(vaultPath2, store, _ctx, params) {
   }
   const previousKnowledge = snapshotText(vaultPath2, store, path4);
   const previousDraft = snapshotText(vaultPath2, store, found.path);
-  if (previousKnowledge.exists)
-    throw conflict(`Project knowledge destination already exists: ${path4}`);
+  const expectedKnowledge = renderProjectKnowledge(receipt2, current);
+  if (previousKnowledge.exists) {
+    const exactPromotion = previousKnowledge.content === expectedKnowledge || Boolean(previousKnowledge.content?.includes(`promotion-fingerprint: ${yamlScalar(fingerprint4)}`) && previousKnowledge.content.includes(`source-record: ${yamlScalar(found.path)}`) && previousKnowledge.content.includes(`project-id: ${yamlScalar(project.projectId)}`) && previousKnowledge.content.includes(`reviewed-by: ${yamlScalar(reviewer)}`));
+    if (!exactPromotion)
+      throw conflict(`Project knowledge destination already exists: ${path4}`);
+    writeJson(vaultPath2, store, found.path, {
+      ...current,
+      reviewStatus: "promoted",
+      promotionReceipt: receipt2
+    });
+    return promotionResult(receipt2, true);
+  }
   try {
-    writeText2(vaultPath2, store, path4, renderProjectKnowledge(receipt2, current));
+    writeText2(vaultPath2, store, path4, expectedKnowledge);
     writeJson(vaultPath2, store, found.path, {
       ...current,
       reviewStatus: "promoted",
@@ -21318,13 +21492,19 @@ function findResearchRecord(vaultPath2, store, projectSlug5, projectId3, recordI
   return void 0;
 }
 function renderProjectKnowledge(receipt2, record13) {
+  const sources = Array.isArray(record13.sources) ? record13.sources.filter((item) => typeof item === "string").slice(0, MAX_PROMOTION_SOURCES) : [];
+  const provenance = (prefix) => sources.find((item) => item.startsWith(prefix))?.slice(prefix.length);
   const lines = [
     "---",
     "llmwiki_type: project_knowledge",
     `project-id: ${yamlScalar(receipt2.projectId)}`,
     `reviewed-by: ${yamlScalar(receipt2.reviewer)}`,
     `reviewed-at: ${yamlScalar(receipt2.promotedAt)}`,
+    `promotion-fingerprint: ${yamlScalar(receipt2.fingerprint)}`,
     `source-record: ${yamlScalar(receipt2.sourceRecordPath)}`,
+    `decision-path: ${yamlScalar(provenance("decision-path:") ?? "")}`,
+    `work-item-id: ${yamlScalar(provenance("work-item-id:") ?? "")}`,
+    `work-run-id: ${yamlScalar(provenance("work-run-id:") ?? "")}`,
     "citations:",
     ...receipt2.citations.map((citation) => `  - ${JSON.stringify(citation)}`),
     "---",
@@ -21332,6 +21512,11 @@ function renderProjectKnowledge(receipt2, record13) {
     `# ${receipt2.title.replace(/[\r\n]+/gu, " ")}`,
     ""
   ];
+  appendKnowledgeSection(lines, "Source and evidence", [provenance("source:") ?? "", provenance("evidence:") ?? "", ...receipt2.citations]);
+  appendKnowledgeSection(lines, "Query provenance", [provenance("query-fingerprint:") ?? ""]);
+  appendKnowledgeSection(lines, "Decision path", [provenance("decision-path:") ?? ""]);
+  appendKnowledgeSection(lines, "Work provenance", [provenance("work-item-id:") ?? "", provenance("work-run-id:") ?? ""]);
+  appendKnowledgeSection(lines, "Source record", [receipt2.sourceRecordPath]);
   appendKnowledgeSection(lines, "Question", record13.question);
   appendKnowledgeSection(lines, "Observations", record13.observations);
   appendKnowledgeSection(lines, "Decisions", record13.decisions);
@@ -22845,12 +23030,20 @@ function makeProjectOps(vaultPath2, options = {}) {
         body: { type: "string", required: false, description: "Detailed issue body (first non-blank line is the card label)" },
         state: { type: "string", required: false, description: "Work state: backlog|todo|in-progress|done|canceled (default todo)" },
         review: { type: "string", required: false, enum: ["reviewed", "draft"], description: "Review axis (default reviewed = authoritative)" },
-        priority: { type: "string", required: false, description: 'Priority as a string: int "0".."4" (1=urgent..4=low, 0=none) or word urgent/high/medium/low/none. Stored as the int.' },
-        assignee: { type: "string", required: false, description: "Actor or human owner" },
-        blocked_by: { type: "array", required: false, description: "Blocking entity refs (project/<proj>/issue/<slug>)" }
+        blocked_by: { type: "array", required: false, description: "Blocking entity refs (project/<proj>/issue/<slug>)" },
+        idempotencyKey: { type: "string", required: false, description: "Stable operation fingerprint for retry reconciliation" },
+        assignee: { type: "string", required: false, description: "Actor or human owner" }
       },
       handler: async (ctx, params) => {
         const project = existingProjectKey(vaultPath2, params.project);
+        const idempotencyKey = typeof params.idempotencyKey === "string" ? params.idempotencyKey.trim() : "";
+        if (idempotencyKey) {
+          const existing = scanProjectWorkNotes(vaultPath2, store).find((note) => note.entity?.startsWith(`project/${project}/issue/`) && note.raw["research-to-work-fingerprint"] === idempotencyKey);
+          if (existing?.entity) {
+            const slug3 = existing.entity.split("/").at(-1);
+            return { ok: true, entity: existing.entity, id: `${project}/${slug3}`, slug: slug3, path: existing.note_id, idempotentReplay: true };
+          }
+        }
         const title = String(params.title ?? "").trim();
         if (!title)
           throw makeErr(-32602, "title required");
@@ -22870,8 +23063,8 @@ function makeProjectOps(vaultPath2, options = {}) {
           blockedBy: normalizeEntityList(params.blocked_by),
           assignee: typeof params.assignee === "string" && params.assignee.trim() ? params.assignee.trim() : actorFromContext2(ctx),
           lastVerified: isoDate(),
-          status: "active",
-          extra: {}
+          extra: idempotencyKey ? { "research-to-work-fingerprint": idempotencyKey } : {},
+          status: "active"
         };
         const body = typeof params.body === "string" && params.body.trim() ? `${title}
 
@@ -40897,8 +41090,9 @@ function decisionBasePath(project, actor2) {
 function filenameTimestamp(now2) {
   return now2.replace(/[:.]/g, "-");
 }
-function decisionPath(project, actor2, title, now2) {
-  return `${decisionBasePath(project, actor2)}/${filenameTimestamp(now2)}-${slugify5(title)}.md`;
+function decisionPath(project, actor2, title, now2, idempotencyKey) {
+  const suffix = idempotencyKey && /^[A-Za-z0-9:_-]{1,128}$/u.test(idempotencyKey) ? `research-to-work-${idempotencyKey.replace(/[^A-Za-z0-9_-]/gu, "").slice(0, 96)}` : filenameTimestamp(now2);
+  return `${decisionBasePath(project, actor2)}/${suffix}-${slugify5(title)}.md`;
 }
 function normalizeVaultRelPath2(path4) {
   const normalized2 = path4.trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+/g, "/");
@@ -40930,7 +41124,7 @@ function decisionMarkdown(vaultPath2, ctx, params, now2) {
   const sourceClient = source.client ?? "unknown";
   const threadId = source.threadId ?? process.env.CODEX_THREAD_ID ?? "";
   const tags = normalizeList(params.tags);
-  const path4 = decisionPath(project, actor2, title, now2);
+  const path4 = decisionPath(project, actor2, title, now2, typeof params.idempotencyKey === "string" ? params.idempotencyKey : void 0);
   const content = [
     "---",
     "llmwiki-memory: decision",
@@ -40942,6 +41136,7 @@ function decisionMarkdown(vaultPath2, ctx, params, now2) {
     `captured-at: ${yamlString4(now2)}`,
     `source-client: ${yamlString4(sourceClient)}`,
     `thread-id: ${yamlString4(threadId)}`,
+    `operation-fingerprint: ${yamlString4(typeof params.idempotencyKey === "string" ? params.idempotencyKey : "")}`,
     `tags: ${yamlList(tags)}`,
     source.url ? `source-url: ${yamlString4(source.url)}` : "source-url: null",
     "---",
@@ -41061,16 +41256,19 @@ function makeConversationOps(vaultPath2) {
         excerpts: { type: "array", required: false, description: "Selected conversation excerpts, not full transcript" },
         tags: { type: "array", required: false, description: "Tags for retrieval and filtering" },
         source: { type: "object", required: false, description: "Optional source metadata object, e.g. {client, threadId, url}" },
+        idempotencyKey: { type: "string", required: false, description: "Stable operation fingerprint for retry reconciliation" },
         dryRun: { type: "boolean", required: false, default: false, description: "Preview without writing (default: false)" }
       },
       handler: async (ctx, params) => {
-        const now2 = (/* @__PURE__ */ new Date()).toISOString();
-        const { path: path4, content } = decisionMarkdown(vaultPath2, ctx, params, now2);
+        const { path: path4, content } = decisionMarkdown(vaultPath2, ctx, params, (/* @__PURE__ */ new Date()).toISOString());
         const dryRun = params.dryRun ?? false;
         if (!dryRun) {
           const fullPath2 = ensureInsideVault(vaultPath2, path4);
           mkdirSync21(dirname24(fullPath2), { recursive: true });
-          withFileLock3(fullPath2, () => writeFileSync18(fullPath2, content, { encoding: "utf-8", flag: "wx" }));
+          const key = typeof params.idempotencyKey === "string" ? params.idempotencyKey.trim() : "";
+          if (!(key && existsSync32(fullPath2) && readFileSync29(fullPath2, "utf8").includes(`operation-fingerprint: "${key}"`))) {
+            withFileLock3(fullPath2, () => writeFileSync18(fullPath2, content, { encoding: "utf-8", flag: "wx" }));
+          }
         }
         return {
           ok: true,

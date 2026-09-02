@@ -196,6 +196,8 @@ test('fallback promotion writes reject a symlinked project destination outside t
 function fixture(): string {
   const vault = mkdtempSync(join(tmpdir(), 'llmwiki-project-knowledge-'));
   mkdirSync(join(vault, 'Projects'), { recursive: true });
+  mkdirSync(join(vault, '00-Inbox', 'Evidence'), { recursive: true });
+  writeFileSync(join(vault, '00-Inbox', 'Evidence', 'result.md'), '# Evidence\nThe local path is deterministic.\n', 'utf8');
   writeFileSync(join(vault, 'Projects', 'alpha.md'), '---\ntype: project\nentity: project/alpha\nstatus: active\n---\n', 'utf8');
   return vault;
 }
