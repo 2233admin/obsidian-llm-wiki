@@ -362,6 +362,7 @@ export function createResearchToWorkReceiptStore(
       });
     },
     writeStageInput(flowId, stage, value) {
+      if (!isRecord(value)) throw new Error('Research-to-Work staged input must be an object');
       assertSafeSelection(value);
       const payload = { flowId, value };
       const serialized = JSON.stringify(payload, null, 2);

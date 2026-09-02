@@ -288,6 +288,12 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
       () => store.writeStageInput?.('fallback-staged', 'failed', { kind: 'safe' }),
       /canonical flow ID/u,
     );
+    for (const invalidValue of [null, 'scalar', []]) {
+      assert.throws(
+        () => store.writeStageInput?.('research-to-work/alpha/invalid-staged', 'failed', invalidValue as unknown as Record<string, unknown>),
+        /staged input must be an object/u,
+      );
+    }
     const oversizedFlowId = 'research-to-work/alpha/oversized-staged';
     assert.throws(
       () => store.writeStageInput?.(oversizedFlowId, 'failed', { body: 'x'.repeat(40_000) }),
