@@ -75,7 +75,7 @@ test('receipt store recovers an expired owned lock after a process crash', () =>
   try {
     const store = createResearchToWorkReceiptStore(vault, 'alpha');
     const flowPath = join(vault, '01-Projects/alpha/runs/research-to-work/lock-flow.json');
-    const lockPath = `${flowPath}.lock`;
+    const lockPath = `${flowPath}.flow.lock`;
     mkdirSync(lockPath, { recursive: true });
     writeFileSync(join(lockPath, 'owner.json'), JSON.stringify({
       owner: 'crashed-process:old-owner',
@@ -137,6 +137,21 @@ test('receipt transitions reject regressions and terminal promoted updates', () 
     rmSync(vault, { recursive: true, force: true });
   }
 });
+test('receipt store rejects canonical and fallback flow IDs sharing one path', () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-flow-collision-'));
+  try {
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    const canonical = receipt({ flowId: 'research-to-work/alpha/collision' });
+    store.write(canonical);
+    assert.throws(
+      () => store.write({ ...canonical, flowId: 'collision' }),
+      /flow ID cannot change/u,
+    );
+    assert.equal(store.read(canonical.flowId)?.flowId, canonical.flowId);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
 test('receipt alias markers recover an interrupted provisional-to-canonical rename', () => {
   const vault = mkdtempSync(join(tmpdir(), 'research-to-work-alias-recovery-'));
   try {
@@ -176,6 +191,20 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
     const store = createResearchToWorkReceiptStore(vault, 'alpha');
     assert.throws(() => store.write(receipt({ flowId: 'research-to-work/alpha/../escape' })), /flow/u);
     assert.throws(() => store.write(receipt({ projectId: 'project/beta' })), /project/u);
+    assert.throws(
+      () => store.write(receipt({
+        flowId: 'research-to-work/alpha/secret-selection',
+        querySelection: Object.fromEntries([
+          ...Array.from({ length: 64 }, (_, index) => [`option-${index}`, index]),
+          ['apiToken', 'secret'],
+        ]),
+      })),
+      /sensitive key/u,
+    );
+    assert.throws(
+      () => store.writeStageInput?.('research-to-work/alpha/staged', 'failed', { token: 'secret' }),
+      /sensitive key/u,
+    );
     assert.throws(() => store.write(receipt({ evidencePath: 'C:\\absolute\\local\\path' })), /path/u);
 
     const unsafeText = store.write(receipt({
@@ -696,6 +725,11 @@ test('start rejects sensitive query selection before receipt or staged-input per
       { mode: 'AWS_SESSION_TOKEN=secret' },
       { mode: 'ASIA1234567890ABCDEF' },
       { mode: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature12345' },
+      { mode: 'githubToken=secret' },
+      { mode: 'openaiApiKey=secret' },
+      { mode: 'privateKey=secret' },
+      { mode: 'AWS_ACCESS_KEY_ID=secret' },
+      { mode: 'jwt=secret' },
       { npmToken: 'secret' },
       { basicAuth: 'secret' },
       { credentials: 'secret' },

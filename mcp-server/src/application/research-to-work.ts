@@ -167,7 +167,7 @@ const RECOVERABLE_STAGES: ResearchToWorkStage[] = [
 const RECEIPT_ROOT = '01-Projects';
 const RECEIPT_NAMESPACE = 'research-to-work';
 const SCHEMA_VERSION = 'research-to-work/v1' as const;
-const SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(?:api[-_]?key|api[-_]?token|api[-_]?secret|access[-_]?key(?:id)?|access[-_]?token|refresh[-_]?token|auth(?:entication|orization)?[-_]?token|authorization[-_]?header|bearer[-_]?token|client[-_]?secret|aws[-_]?secret[-_]?access[-_]?key|session[-_]?token|oauth[-_]?token|secret(?:name|value|key)?|token(?:name|value)?|jwt|headers?|password|passwd|authorization|cookie|credentials?|private[-_]?key|db[-_]?password|github[-_]?token|openai[-_]?api[-_]?key|signing[-_]?key|encryption[-_]?key|npm[-_]?token|basic[-_]?auth)(?:$|[-_.])/iu;
+const SENSITIVE_SELECTION_KEY_RE = /(?:^|[-_.])(?:api[-_]?key|api[-_]?token|api[-_]?secret|access[-_]?key(?:id)?|access[-_]?token|refresh[-_]?token|auth(?:entication|orization)?[-_]?token|authorization[-_]?header|bearer[-_]?token|client[-_]?secret|aws[-_]?(?:secret[-_]?access[-_]?key|access[-_]?key[-_]?id)|session[-_]?token|oauth[-_]?token|secret(?:name|value|key)?|token(?:name|value)?|jwt|headers?|password|passwd|authorization|cookie|credentials?|private[-_]?key|db[-_]?password|github[-_]?token|openai[-_]?api[-_]?key|signing[-_]?key|encryption[-_]?key|npm[-_]?token|basic[-_]?auth)(?:$|[-_.])/iu;
 const PROJECT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/u;
 const SAFE_FLOW_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -192,7 +192,7 @@ export function createResearchToWorkReceiptStore(
 
   const lock = <T>(flowId: string, fn: () => T): T => {
     const path = receiptPath(vaultPath, projectSlug, flowId);
-    return withReceiptLock(path, fn);
+    return withReceiptLock(`${path}.flow`, fn);
   };
   return {
     read(flowId) {
@@ -219,7 +219,7 @@ export function createResearchToWorkReceiptStore(
 
     update(flowId, expectedStage, updater) {
       const path = receiptPath(vaultPath, projectSlug, flowId);
-      return withReceiptLock(path, () => {
+      return withReceiptLock(`${path}.flow`, () => {
         const current = existsSync(path)
           ? parseReceipt(JSON.parse(readFileSync(path, 'utf8')) as unknown, canonicalProjectId)
           : undefined;
@@ -297,6 +297,7 @@ export function createResearchToWorkReceiptStore(
               });
             }
           } else {
+            rmSync(`${sourcePath}.failed.input.json`, { force: true });
             rmSync(markerPath, { force: true });
           }
           return undefined;
@@ -313,12 +314,15 @@ export function createResearchToWorkReceiptStore(
           }
           rmSync(sourcePath, { force: true });
           rmSync(`${sourcePath}.failed.input.json`, { force: true });
+        } else {
+          rmSync(`${sourcePath}.failed.input.json`, { force: true });
         }
         rmSync(markerPath, { force: true });
         return target;
       });
     },
     writeStageInput(flowId, stage, value) {
+      assertSafeSelection(value);
       const serialized = JSON.stringify(value);
       if (Buffer.byteLength(serialized, 'utf8') > MAX_STAGE_INPUT_BYTES) {
         throw new Error('Research-to-Work staged input exceeds its size limit');
@@ -421,6 +425,7 @@ export function canonicalizeResearchToWorkStartInput(
 function boundedSelection(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value)) throw new Error('Research-to-Work selection must be an object');
+  assertSafeSelection(value);
   const bounded = boundedRecoveryValue(value, 0);
   if (!isRecord(bounded)) throw new Error('Research-to-Work selection must be an object');
   return bounded;
@@ -463,7 +468,7 @@ function assertSafeSelection(value: unknown, path = 'selection'): void {
 }
 function containsSensitiveSelectionValue(value: string): boolean {
   return /(?:^|\s)(?:bearer|basic)\s+\S+/iu.test(value)
-    || /(?:^|[?&\s{,])(?:api[-_]?(?:key|token|secret)|access[-_]?(?:key|token)|refresh[-_]?token|client[-_]?secret|aws[-_]?(?:secret[-_]?access[-_]?key|session[-_]?token)|session[-_]?token|oauth[-_]?token|password|passwd|secret|token|authorization|cookie|credentials?|basic[-_]?auth)[:=][^&\s,}]+/iu.test(value)
+    || /(?:^|[?&\s{,])(?:api[-_]?(?:key|token|secret)|access[-_]?(?:key|token)|refresh[-_]?token|client[-_]?secret|aws[-_]?(?:secret[-_]?access[-_]?key|access[-_]?key[-_]?id|session[-_]?token)|session[-_]?token|oauth[-_]?token|password|passwd|secret|token|authorization|cookie|credentials?|private[-_]?key|github[-_]?token|openai[-_]?api[-_]?key|jwt|basic[-_]?auth)[:=][^&\s,}]+/iu.test(value)
     || /-----BEGIN [A-Z ]*PRIVATE KEY-----/u.test(value)
     || /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u.test(value)
     || /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/u.test(value)
@@ -592,6 +597,7 @@ function parseReceipt(value: unknown, canonicalProjectId: string): ResearchToWor
 }
 
 function assertSameIdentity(current: ResearchToWorkFlowReceipt, next: ResearchToWorkFlowReceipt): void {
+  if (current.flowId !== next.flowId) throw new Error('Research-to-Work flow ID cannot change');
   if (current.projectId !== next.projectId) throw new Error('Research-to-Work receipt project ID cannot change');
   if (current.inputFingerprint !== next.inputFingerprint) throw new Error('Research-to-Work input fingerprint cannot change');
 }
