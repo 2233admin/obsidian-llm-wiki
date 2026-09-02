@@ -2,13 +2,14 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   realpathSync,
   writeFileSync,
   appendFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { badRequest, conflict, notFound } from '../core/types.js';
 
 const DEFAULT_LOCK_TTL_MS = 60_000;
@@ -31,6 +32,8 @@ export interface VaultWriteOptions {
  * operation handlers to remain synchronous where they currently are.
  */
 export interface VaultStore {
+  /** List vault-relative regular files below a vault-relative directory. */
+  listFiles(prefix?: string): string[];
   readonly rootPath: string;
   normalizePath(path: string, options?: VaultPathOptions): string;
   resolvePath(path: string, options?: VaultPathOptions): string;
@@ -87,6 +90,31 @@ export class FileVaultStore implements VaultStore {
     }
     this.assertRealPathInsideVault(fullPath);
     return fullPath;
+  }
+  listFiles(prefix = ''): string[] {
+    const normalized = this.normalizePath(prefix, { allowRoot: true });
+    const root = this.resolvePath(normalized, { allowRoot: true });
+    if (!existsSync(root) || !statSync(root).isDirectory()) return [];
+    const files: string[] = [];
+    const walk = (directory: string, relativeDirectory: string): void => {
+      let entries;
+      try {
+        entries = readdirSync(directory, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          if (entry.name === 'schema' || entry.name.startsWith('.') || entry.name.startsWith('_') || PROTECTED_DIRS.has(entry.name)) continue;
+          walk(join(directory, entry.name), relativePath);
+        } else if (entry.isFile()) {
+          files.push(relativePath);
+        }
+      }
+    };
+    walk(root, normalized);
+    return files.sort();
   }
 
   exists(path: string, options: VaultPathOptions = {}): boolean {

@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { fingerprintRecoveryValue } from "../../../mcp-server/src/project-hub/contract-support.ts";
 import type { SettingsOperationTransport } from "../settings-client";
 import type {
   RecoveryFlowResponseV2,
@@ -14,6 +13,29 @@ import type {
   RecoveryApplyRequestV2,
   RecoveryApplyResponseV2,
 } from "../../../mcp-server/src/workflow/recovery-apply";
+
+function canonicalizeRecoveryValue(value: unknown, depth = 0): unknown {
+  if (depth > 64) throw new Error("Recovery contract value exceeds maximum nesting depth");
+  if (value === undefined) return null;
+  if (Array.isArray(value)) return value.map((item) => canonicalizeRecoveryValue(item, depth + 1));
+  if (value !== null && typeof value === "object") {
+    const objectValue = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(objectValue)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, item]) => [key, canonicalizeRecoveryValue(item, depth + 1)]),
+    );
+  }
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  throw new Error("Recovery contract value contains a non-JSON value");
+}
+
+function fingerprintRecoveryValue(value: unknown): `sha256:${string}` {
+  return `sha256:${createHash("sha256")
+    .update(JSON.stringify(canonicalizeRecoveryValue(value)), "utf8")
+    .digest("hex")}`;
+}
 
 const EMBEDDED_CREDENTIAL = /(?:\bBearer\s+\S+|\bsk-(?:proj-)?[A-Za-z0-9_-]{8,}|\bgh[pousr]_[A-Za-z0-9]{8,}|\bxox[baprs]-\S+|\bAKIA[A-Z0-9]{12,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/i;
 const EMBEDDED_WINDOWS_PATH = /(?:^|[\s('"`])(?:[A-Za-z]:[\\/]|\\\\[^\\\s]+\\)[^\s'"`)]+/;

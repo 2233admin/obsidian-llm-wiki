@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import type { VaultStore } from '../vault/store.js';
 
 // --- canonical work states (currency.py) -----------------------------------
 
@@ -99,10 +100,9 @@ export const STATUS_REVIEWED = 'reviewed';
 
 export type FmValue = string | string[] | Record<string, string> | boolean;
 export type Frontmatter = Record<string, FmValue>;
-
 export interface WorkNote {
   note_id: string; // POSIX path relative to vault
-  path: string; // absolute fs path
+  path: string; // absolute fs path for filesystem scans, relative path for VaultStore scans
   raw: Frontmatter;
   body: string;
   entity: string | null;
@@ -387,6 +387,21 @@ function relPosix(root: string, full: string): string {
 
 export function scanWorkNotes(vaultPath: string): WorkNote[] {
   return walkMd(vaultPath, true);
+}
+export function scanWorkNotesFromStore(store: VaultStore): WorkNote[] {
+  const notes: WorkNote[] = [];
+  for (const noteId of store.listFiles()) {
+    if (!noteId.endsWith('.md')) continue;
+    const content = store.readText(noteId);
+    if (content === null) continue;
+    const text = stripBom(content);
+    const raw = parseFm(text);
+    const entity = entityOf(raw);
+    if (!entity) continue;
+    notes.push({ note_id: noteId.replace(/\\/g, '/'), path: noteId, raw, body: splitBody(text), entity });
+  }
+  notes.sort((a, b) => (a.note_id < b.note_id ? -1 : a.note_id > b.note_id ? 1 : 0));
+  return notes;
 }
 
 export function scanAllNotes(vaultPath: string): WorkNote[] {

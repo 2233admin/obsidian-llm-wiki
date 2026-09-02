@@ -3,7 +3,7 @@
 > Auto-generated from `mcp-server/src/core/operations.ts`.
 > Run `npm run generate-tools-doc` to regenerate. Do not edit by hand.
 
-Total: **212** operations across **26** namespaces.
+Total: **213** operations across **26** namespaces.
 
 ## `vault.*` (32)
 
@@ -1289,7 +1289,7 @@ Persist a named memory across MCP sessions. Use for inferences, user preferences
 - `value` (string, required) — Memory content (Markdown supported)
 - `tags` (array, optional) — Optional tags for grouping, e.g. ["project", "decision"]
 
-## `project.*` (23)
+## `project.*` (24)
 
 ### `project.base.export`
 
@@ -1497,6 +1497,20 @@ Update a work-OS issue (state/priority/review/assignee/blocked_by/description/bo
 - `blocked_by` (array, optional) — Replacement blocking entity refs
 - `summary` (string, optional) — Replacement one-line description
 - `body` (string, optional) — Replacement body
+
+### `project.mc.sync`
+
+Synchronize a Work-OS project with a Multica project through the supported multica CLI. Pull creates/updates local issues and refreshes the Obsidian Kanban board; push updates mapped Multica issues.
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `project` (string, required) — Local Work-OS project key
+- `multica_project_id` (string, required) — Multica project UUID
+- `direction` (string, optional, enum: `pull` | `push` | `bidirectional`) — Sync direction; default pull
+- `issue_identifier` (string, optional) — Optional MC identifier (for example CERE-269) to constrain a push or bidirectional sync to one issue
+- `lang` (string, optional) — Kanban lane language; preserves an existing board language
 
 ### `project.migration.apply`
 

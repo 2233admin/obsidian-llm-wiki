@@ -20,6 +20,7 @@ import {
 } from './project-context.js';
 import {
   scanWorkNotes,
+  scanWorkNotesFromStore,
   isAuthoritative,
   workState,
   workPriority,
@@ -38,6 +39,7 @@ import {
   type FmValue,
   type WorkNote,
 } from './workos.js';
+import { MulticaCliSync, type MulticaSyncDirection } from './multica-sync.js';
 
 // --- safe path segments ----------------------------------------------------
 
@@ -134,6 +136,9 @@ export function writeVaultBytes(vaultPath: string, relPath: string, content: str
   writeFileSync(fullPath, Buffer.from(content, 'utf-8'));
 }
 
+function scanProjectWorkNotes(vaultPath: string, store?: VaultStore): WorkNote[] {
+  return store ? scanWorkNotesFromStore(store) : scanWorkNotes(vaultPath);
+}
 function projectBoardPath(notes: WorkNote[], project: string): string | null {
   const anchor =
     notes.find((note) => note.entity === `project/${project}`) ??
@@ -148,7 +153,7 @@ export function refreshProjectBoardIfPresent(
   project: string,
   store?: VaultStore,
 ): string | null {
-  const notes = scanWorkNotes(vaultPath);
+  const notes = scanProjectWorkNotes(vaultPath, store);
   const boardRel = projectBoardPath(notes, project);
   if (!boardRel) return null;
   const boardExists = store ? store.isFile(boardRel) : existsSync(join(vaultPath, boardRel));
@@ -157,6 +162,17 @@ export function refreshProjectBoardIfPresent(
   const lang = detectBoardLang(existing ?? '', resolveLang(undefined, notes));
   const content = renderKanbanBoard(currentAuthoritativeHeads(notes), project, lang);
   if (existing !== content) writeVaultBytes(vaultPath, boardRel, content, store);
+  return boardRel;
+}
+
+export function ensureProjectBoard(vaultPath: string, project: string, lang?: string, store?: VaultStore): string | null {
+  const notes = scanProjectWorkNotes(vaultPath, store);
+  const boardRel = projectBoardPath(notes, project);
+  if (!boardRel) return null;
+  const existing = store ? store.readText(boardRel) ?? '' : readText(join(vaultPath, boardRel)) ?? '';
+  const selectedLang = detectBoardLang(existing, resolveLang(lang, notes));
+  const content = renderKanbanBoard(currentAuthoritativeHeads(notes), project, selectedLang);
+  writeVaultBytes(vaultPath, boardRel, content, store);
   return boardRel;
 }
 
@@ -532,9 +548,9 @@ function canvasId(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'node';
 }
 
-function projectIssues(vaultPath: string, project: string): WorkNote[] {
+function projectIssues(vaultPath: string, project: string, store?: VaultStore): WorkNote[] {
   const prefix = `project/${project}/issue/`;
-  return currentAuthoritativeHeads(scanWorkNotes(vaultPath))
+  return currentAuthoritativeHeads(scanProjectWorkNotes(vaultPath, store))
     .filter((n) => n.entity && n.entity.startsWith(prefix));
 }
 
@@ -707,7 +723,7 @@ export function makeProjectOps(vaultPath: string, options: { store?: VaultStore 
         const dryRun = boolParam(params.dryRun, true);
         const overwrite = boolParam(params.overwrite, true);
         const path = projectCanvasPath(project);
-        const issues = projectIssues(vaultPath, project);
+        const issues = projectIssues(vaultPath, project, store);
         const canvas = buildProjectCanvas(project, issues);
         const content = JSON.stringify(canvas, null, 2) + '\n';
         if (!dryRun) {
@@ -882,7 +898,7 @@ export function makeProjectOps(vaultPath: string, options: { store?: VaultStore 
         const prefix = `project/${project}/issue/`;
         const stateFilter = typeof params.state === 'string' && params.state.trim() ? normalizeStateParam(params.state, DEFAULT_STATE) : undefined;
         const assignee = typeof params.assignee === 'string' && params.assignee.trim() ? params.assignee.trim() : undefined;
-        const scanned = scanWorkNotes(vaultPath);
+        const scanned = scanProjectWorkNotes(vaultPath, store);
         const scoped = scanned.filter((n) => n.entity && n.entity.startsWith(prefix));
         const diagnostics = authoritativeHeadDiagnostics(scoped);
         const issues = currentAuthoritativeHeads(scoped)
@@ -1051,6 +1067,44 @@ export function makeProjectOps(vaultPath: string, options: { store?: VaultStore 
       },
     },
     {
+      name: 'project.mc.sync',
+      namespace: 'project' as Operation['namespace'],
+      description: 'Synchronize a Work-OS project with a Multica project through the supported multica CLI. Pull creates/updates local issues and refreshes the Obsidian Kanban board; push updates mapped Multica issues.',
+      mutating: true,
+      writePolicy: {
+        realWrite: 'always',
+        targets: (_ctx, params) => [`${projectPolicyBasePath(params)}/**`],
+        audit: 'required',
+        effects: (_ctx, _params, result) => [touchMarkdown(`${projectPolicyBasePath(result as Record<string, unknown>)}/issues`, 'modify')],
+      },
+      params: {
+        project: { type: 'string', required: true, description: 'Local Work-OS project key' },
+        multica_project_id: { type: 'string', required: true, description: 'Multica project UUID' },
+        direction: { type: 'string', required: false, enum: ['pull', 'push', 'bidirectional'], description: 'Sync direction; default pull' },
+        issue_identifier: { type: 'string', required: false, description: 'Optional MC identifier (for example CERE-269) to constrain a push or bidirectional sync to one issue' },
+        lang: { type: 'string', required: false, description: 'Kanban lane language; preserves an existing board language' },
+      },
+      handler: async (_ctx, params) => {
+        const project = existingProjectKey(vaultPath, params.project);
+        const direction = (typeof params.direction === 'string' && params.direction.trim()
+          ? params.direction.trim()
+          : 'pull') as MulticaSyncDirection;
+        if (!['pull', 'push', 'bidirectional'].includes(direction)) {
+          throw makeErr(-32602, 'direction must be pull, push, or bidirectional');
+        }
+        const multicaProjectId = String(params.multica_project_id ?? '').trim();
+        const sync = new MulticaCliSync({ cwd: vaultPath, store });
+        return sync.sync(
+          vaultPath,
+          project,
+          multicaProjectId,
+          direction,
+          (projectName, projectStore) => ensureProjectBoard(vaultPath, projectName, typeof params.lang === 'string' ? params.lang : undefined, projectStore),
+          { issueIdentifier: typeof params.issue_identifier === 'string' ? params.issue_identifier : undefined },
+        );
+      },
+    },
+    {
   name: 'project.board.get',
       namespace: 'project' as Operation['namespace'],
       description: 'Render the work-OS Kanban board (Obsidian kanban-plugin format) from the authoritative issue notes. Parity with `python kb_meta.py work board`.',
@@ -1070,7 +1124,7 @@ export function makeProjectOps(vaultPath: string, options: { store?: VaultStore 
       handler: async (_ctx, params) => {
         const project = existingProjectKey(vaultPath, params.project);
         const write = boolParam(params.write, false);
-        const notes = scanWorkNotes(vaultPath);
+        const notes = scanProjectWorkNotes(vaultPath, store);
         const authoritative = notes.filter((n) => isAuthoritative(n.raw));
         const scoped = authoritative.filter(
           (n) => n.entity === `project/${project}` || (n.entity || '').startsWith(`project/${project}/`),

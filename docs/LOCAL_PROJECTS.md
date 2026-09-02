@@ -167,6 +167,25 @@ Create apply is replay-safe after a provider success has been recorded. Before t
 
 This is not a claim of provider-side exactly-once delivery. If the provider accepted a create but the client lost the response or was interrupted before the success receipt became durable, LLM Wiki cannot prove the remote outcome. The pending receipt remains `outcome-unknown`, automatic replay is blocked, and the remote item must be reconciled and promoted into canonical origin metadata before retrying; LLM Wiki never guesses that an unknown response was safe to POST again.
 
+## Multica / Ceres K4ta synchronization
+
+The active MC integration uses the supported `multica` CLI rather than an undocumented HTTP client. `project.mc.sync` can pull a complete MC project, push edits for mapped local issues, or run both directions:
+
+```text
+project.mc.sync
+  project=k-atana
+  multica_project_id=8f7b4dd2-710a-4be9-8faf-db9345c5e9c4
+  direction=bidirectional
+  issue_identifier=CERE-269  # optional; constrain push/bidirectional to one issue
+  lang=zh
+```
+
+Pulled issues are written to `01-Projects/<project>/issues/<identifier>.md` and carry `mc-id`, `mc-identifier`, `mc-project-id`, `mc-revision`, and `mc-fingerprint` mapping fields. The sync writes `board.md` beside the project anchor in the native Obsidian Kanban format, so the imported issues appear in the same Backlog/Todo/In Progress/Blocked/Done/Canceled lanes. Each run also overwrites `01-Projects/<project>/sync-receipts/multica-last.json` with bounded success/error counts, timestamps, conflicts, orphans, and the latest board path; it stores only a bounded failure class, never issue bodies or CLI output.
+When the MCP runtime supplies a `VaultStore`, synchronization and derived-board scans enumerate and read notes through that store; the filesystem path is only the compatibility fallback when no store is provided.
+
+`bidirectional` sync never overwrites simultaneous edits. It reports a conflict when both the local fingerprint and the stored MC revision have changed. Unmapped local issues are not created remotely implicitly; only issues with an `mc-id` mapping are pushed.
+Local edits to a mapped assignee ID are pushed; clearing an existing assignee is reported as a conflict because the supported CLI exposes no verified unassign operation.
+
 ## Boundaries
 - This is not a cloud backend and does not run a scheduler.
 - The source of truth is the work-OS Markdown notes in the vault.
