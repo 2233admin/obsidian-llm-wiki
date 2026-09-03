@@ -88,6 +88,17 @@ test("safeCliError redacts short injected secrets", () => {
   assert.doesNotMatch(error.message, /TOKEN=x/u);
   assert.match(error.message, /TOKEN=\[REDACTED\]/u);
 });
+test("safeCliError redacts Unix paths after punctuation delimiters", () => {
+  for (const message of [
+    "path:/private/secret.txt",
+    "failed at `/private/secret.txt`",
+    "{path:/private/secret.txt}",
+  ]) {
+    const redacted = safeCliError(new Error(message), {}).message;
+    assert.doesNotMatch(redacted, /\/private\/secret/u);
+    assert.match(redacted, /redacted-path/u);
+  }
+});
 
 
 test("bundled CLI compiler resolution finds the packaged repo compiler without environment overrides", () => {

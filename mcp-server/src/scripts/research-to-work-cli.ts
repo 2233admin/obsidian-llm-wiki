@@ -170,11 +170,11 @@ function redactCliErrorText(message: string, environment: NodeJS.ProcessEnv): st
   redacted = redacted.replace(/\b[A-Za-z]:[\\/][^\n"'`,;)}\]]+/gu, "[redacted-path]");
   redacted = redacted.replace(/(^|[\s("'=])\\\\[^\n"'`,;)}\]]+/gu, "$1[redacted-path]");
   redacted = redacted.replace(
-    /(^|[\s("'=])\/(?:[^\s/]+\/)+[^\n"'`,;)}\]]+/gu,
+    /(^|[\s("'=:{`])\/(?:[^\s/]+\/)+[^\n"'`,;)}\]]+/gu,
     "$1[redacted-path]",
   );
   redacted = redacted.replace(
-    /(^|[\s("'=])\/(?![\/\s])[^\s"'`,;)}\]]+/gu,
+    /(^|[\s("'=:{`])\/(?![\/\s])[^\s"'`,;)}\]]+/gu,
     "$1[redacted-path]",
   );
   return redacted.slice(0, 512) || "Research-to-work CLI failed";
@@ -195,7 +195,14 @@ export async function executeResearchToWork(
   try {
     await runtime.ready;
     const receiptStore = createResearchToWorkReceiptStore(args.vaultPath, projectId);
-    const coordinator = createResearchToWorkCoordinator(runtime.catalog, receiptStore);
+    const promotionAuth = options.trustedAuth
+      ?? runtime.context?.config?.collaboration
+      ?? { actor: options.environment?.VAULT_MIND_ACTOR ?? 'untrusted-cli', role: 'agent' };
+    const coordinator = createResearchToWorkCoordinator(
+      runtime.catalog,
+      receiptStore,
+      promotionAuth,
+    );
     const result = await invokeCoordinator(coordinator, args, payload);
     // Receipt fields are safe, bounded flow metadata. Flatten them for the
     // shell-facing contract while retaining the coordinator result object.

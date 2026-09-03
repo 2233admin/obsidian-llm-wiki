@@ -379,8 +379,8 @@ export function createResearchToWorkReceiptStore(
       ) {
         throw new Error('Research-to-Work staged input exceeds its size limit');
       }
+      assertSafeSelection(value);
       const safeValue = boundedRecoveryValue(value, 0);
-      if (!isRecord(safeValue)) throw new Error('Research-to-Work staged input must be an object');
       assertSafeSelection(safeValue);
       const payload = { flowId, value: safeValue };
       const serialized = JSON.stringify(payload, null, 2);
@@ -424,7 +424,7 @@ export function createResearchToWorkReceiptStore(
         const persisted = JSON.parse(readFileSync(path, 'utf8')) as unknown;
         return parseStageInputPayload(persisted, flowId, sourceExists);
       } catch (error) {
-        if (error instanceof Error && /staged input (?:flow ID|identity|envelope|exceeds)/u.test(error.message)) throw error;
+        if (error instanceof Error && /staged input (?:flow ID|identity|envelope|exceeds)|selection contains a sensitive key|selection contains a sensitive value/u.test(error.message)) throw error;
         return undefined;
       }
     },
@@ -761,6 +761,7 @@ function parseStageInputPayload(value: unknown, flowId: string, allowLegacy: boo
       throw new Error('Research-to-Work staged input envelope is malformed');
     }
     if (value.flowId !== flowId) throw new Error('Research-to-Work staged input flow ID does not match the requested flow');
+    assertSafeSelection(value.value);
     const safeValue = boundedRecoveryValue(value.value, 0);
     if (!isRecord(safeValue)) throw new Error('Research-to-Work staged input envelope is malformed');
     assertSafeSelection(safeValue);
@@ -768,6 +769,7 @@ function parseStageInputPayload(value: unknown, flowId: string, allowLegacy: boo
   }
   if (!allowLegacy) throw new Error('Research-to-Work staged input identity is missing');
   if (!isRecord(value)) return undefined;
+  assertSafeSelection(value);
   const safeValue = boundedRecoveryValue(value, 0);
   if (!isRecord(safeValue)) return undefined;
   assertSafeSelection(safeValue);
@@ -982,9 +984,15 @@ function sha256(value: string): string {
   return `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
 }
 
+type ResearchToWorkPromotionAuth = {
+  actor?: string;
+  role?: string;
+};
+
 export function createResearchToWorkCoordinator(
   catalog: OperationCatalog,
   receiptStore: ResearchToWorkFlowReceiptStore,
+  promotionAuth?: ResearchToWorkPromotionAuth,
 ): ResearchToWorkCoordinator {
   const invoke = (operation: string, params: Record<string, unknown>) => catalog.invoke(operation, params);
   type PendingVerification = {
@@ -1524,6 +1532,16 @@ export function createResearchToWorkCoordinator(
     if (awaiting.promotionReviewer && awaiting.promotionReviewer !== input.reviewer) throw new Error('Promotion reviewer replay input changed');
     if (awaiting.promotionTitleFingerprint && awaiting.promotionTitleFingerprint !== sha256(title)) throw new Error('Promotion title replay input changed');
     if (awaiting.promotionSlug && awaiting.promotionSlug !== slug) throw new Error('Promotion slug replay input changed');
+    if (promotionAuth) {
+      const role = promotionAuth.role;
+      const actor = promotionAuth.actor?.trim();
+      if (!role || !new Set(['human', 'approver', 'admin']).has(role)) {
+        throw new Error('Project knowledge promotion requires an authenticated human, approver, or admin');
+      }
+      if (!actor || input.reviewer.trim() !== `person:${actor}`) {
+        throw new Error('Promotion reviewer must match the authenticated actor');
+      }
+    }
     try {
       const stagingPath = receiptStore.writeStageInput?.(flowId, 'awaiting_promotion', { ...input, title, slug });
       const prepared = receiptStore.update(flowId, 'awaiting_promotion', (item) => ({
@@ -1568,6 +1586,7 @@ export function createResearchToWorkCoordinator(
         if (samePromotion) return replay(latest);
         throw new Error('Promotion replay input changed; owner effects were not reconciled');
       }
+      if (error instanceof Error && /authenticated human|authenticated actor/u.test(error.message)) throw error;
       return fail(flowId, 'awaiting_promotion', error);
     }
   };

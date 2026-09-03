@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
-
+import { executeResearchToWork, parseArgs } from '../scripts/research-to-work-cli.js';
 type CliResult = Record<string, any>;
 
 type FailedCliResult = {
@@ -109,6 +109,25 @@ function runCli(
 ): CliResult {
   return JSON.parse(runCliRaw(vault, payloadRoot, command, payload, flowId)) as CliResult;
 }
+async function runTrustedPromotion(
+  vault: string,
+  payloadRoot: string,
+  payload: Record<string, unknown>,
+  flowId: string,
+): Promise<CliResult> {
+  const inputFile = join(payloadRoot, `trusted-promote-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  writeFileSync(inputFile, `${JSON.stringify(payload)}\n`, 'utf8');
+  try {
+    const args = parseArgs(['research-to-work', 'promote', '--vault', vault, '--flow-id', flowId, '--input-file', inputFile]);
+    return await executeResearchToWork(args, {
+      environment: { VAULT_MIND_PYTHON: PYTHON },
+      trustedAuth: { actor: 'codex', role: 'human' },
+    });
+  } finally {
+    rmSync(inputFile, { force: true });
+  }
+}
+
 
 function runCliExpectFailure(
   vault: string,
@@ -165,7 +184,7 @@ function snapshotFiles(root: string): Array<[string, string]> {
     .sort(([left], [right]) => left.localeCompare(right));
 }
 
-test('research-to-work bundled CLI closes the filesystem-first loop and its security boundaries', () => {
+test('research-to-work bundled CLI closes the filesystem-first loop and its security boundaries', async () => {
   assert.equal(existsSync(BUNDLE), true, `bundled CLI missing: ${BUNDLE}`);
   const vault = mkdtempSync(join(tmpdir(), 'llmwiki-research-to-work-e2e-'));
   const payloadRoot = mkdtempSync(join(tmpdir(), 'llmwiki-research-to-work-payload-'));
@@ -305,7 +324,7 @@ test('research-to-work bundled CLI closes the filesystem-first loop and its secu
     assert.deepEqual(snapshotFiles(vault), beforeStalePromotion);
 
     const selfPromotionPayload = {
-      reviewer: 'agent:codex',
+      reviewer: 'person:mallory',
       expectedContentHash: verified.draftContentHash,
       title: `Should not persist ${pathCanary}`,
       slug: 'alpha-research',
@@ -313,8 +332,7 @@ test('research-to-work bundled CLI closes the filesystem-first loop and its secu
     };
     const beforeSelfPromotion = snapshotFiles(vault);
     const selfPromotion = runCliExpectFailure(vault, payloadRoot, 'promote', selfPromotionPayload, start.flowId);
-    assert.equal(selfPromotion.status, 1);
-    assert.match(selfPromotion.stderr, /person/u);
+    assert.match(selfPromotion.stderr, /authenticated human/u);
     assert.equal(selfPromotion.stderr.includes(pathCanary), false);
     assert.equal(selfPromotion.stderr.includes(vault), false);
     assert.deepEqual(snapshotFiles(vault), beforeSelfPromotion);
@@ -326,7 +344,7 @@ test('research-to-work bundled CLI closes the filesystem-first loop and its secu
       slug: 'alpha-research',
       citations: start.citations,
     };
-    const promoted = runCli(vault, payloadRoot, 'promote', promotionPayload, start.flowId);
+    const promoted = await runTrustedPromotion(vault, payloadRoot, promotionPayload, start.flowId);
     assert.equal(promoted.stage, 'promoted');
     assert.ok(promoted.promotedKnowledgePath);
     const promotedPath = join(vault, promoted.promotedKnowledgePath);

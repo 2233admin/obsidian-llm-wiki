@@ -415,6 +415,17 @@ test('receipt store rejects unsafe identities and bounds persisted fields', () =
       () => store.readStageInput?.(privateStageFlowId, 'failed'),
       /staged input exceeds/u,
     );
+    const lateSensitiveValue = Object.fromEntries([
+      ...Array.from({ length: 64 }, (_, index) => [`safe-${index}`, `value-${index}`]),
+      ['zz_apiToken', 'secret'],
+    ]);
+    assert.throws(
+      () => store.writeStageInput?.('research-to-work/alpha/late-sensitive', 'failed', lateSensitiveValue),
+      /sensitive key/u,
+    );
+    const lateSensitivePath = join(vault, '01-Projects/alpha/runs/research-to-work/private-stage.json.failed.input.json');
+    writeFileSync(lateSensitivePath, JSON.stringify({ flowId: privateStageFlowId, value: lateSensitiveValue }), 'utf8');
+    assert.throws(() => store.readStageInput?.(privateStageFlowId, 'failed'), /sensitive key/u);
 
     const unsafeText = store.write(receipt({
       citations: ['/workspace/secret.txt', '/opt/app/file', '\\\\server\\share\\secret', '//server/share/secret', 'https://example.com/article', 'HTTP://EXAMPLE.COM/A', 'HTTPS://EXAMPLE.COM/A'],
