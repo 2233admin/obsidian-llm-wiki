@@ -9426,6 +9426,9 @@ Provenance: ${refs3.join(", ")}`,
     const slug2 = requiredInputText(input.slug, "promotion slug");
     if (!PROMOTION_SLUG_RE.test(slug2) || slug2.length > 128)
       throw new Error("Promotion slug must be a safe lowercase kebab-case segment");
+    if (!promotionAuth) {
+      throw new Error("Project knowledge promotion requires an authenticated human, approver, or admin");
+    }
     if (current.stage === "promoted") {
       if (current.draftContentHash !== input.expectedContentHash || current.promotionReviewer !== input.reviewer || current.promotionSlug !== slug2 || current.promotionTitleFingerprint !== sha256(title)) {
         throw new Error("Promotion replay input changed");

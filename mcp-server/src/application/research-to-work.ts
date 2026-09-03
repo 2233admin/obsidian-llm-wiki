@@ -1520,6 +1520,9 @@ export function createResearchToWorkCoordinator(
     const title = requiredInputText(input.title, 'promotion title');
     const slug = requiredInputText(input.slug, 'promotion slug');
     if (!PROMOTION_SLUG_RE.test(slug) || slug.length > 128) throw new Error('Promotion slug must be a safe lowercase kebab-case segment');
+    if (!promotionAuth) {
+      throw new Error('Project knowledge promotion requires an authenticated human, approver, or admin');
+    }
     if (current.stage === 'promoted') {
       if (current.draftContentHash !== input.expectedContentHash || current.promotionReviewer !== input.reviewer || current.promotionSlug !== slug || current.promotionTitleFingerprint !== sha256(title)) {
         throw new Error('Promotion replay input changed');

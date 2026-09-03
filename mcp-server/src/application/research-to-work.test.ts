@@ -758,7 +758,19 @@ test('coordinator promote rejects stale drafts and non-person reviewers before o
       }
       throw new Error('promotion owner must not be reached');
     });
-    const coordinator = createResearchToWorkCoordinator(catalog, store);
+    const unauthenticatedCoordinator = createResearchToWorkCoordinator(catalog, store);
+    const beforeUnauthenticated = JSON.stringify(store.read(flowId));
+    const beforeUnauthenticatedSidecar = join(vault, '01-Projects/alpha/runs/research-to-work/flow-1.json.awaiting_promotion.input.json');
+    assert.equal(existsSync(beforeUnauthenticatedSidecar), false);
+    await assert.rejects(() => unauthenticatedCoordinator.promote(flowId, {
+      reviewer: 'person:curry',
+      title: 'Acceptance result',
+      slug: 'acceptance-result',
+      expectedContentHash: 'sha256:draft',
+    }), /authenticated human/u);
+    assert.equal(JSON.stringify(store.read(flowId)), beforeUnauthenticated);
+    assert.equal(existsSync(beforeUnauthenticatedSidecar), false);
+    const coordinator = createResearchToWorkCoordinator(catalog, store, { actor: 'curry', role: 'human' });
     await assert.rejects(() => coordinator.promote(flowId, {
       reviewer: 'codex',
       title: 'Acceptance result',
