@@ -8466,6 +8466,7 @@ function canonicalizeResearchToWorkStartInput(input) {
   const projectId3 = normalizeProjectId(input.projectId);
   const sourceId2 = boundedSourceId(input.sourceId, "source ID");
   const sourceRevision = canonicalSourceRevision(input.sourceRevision);
+  assertSafeSelection(input.question, "question");
   const question = boundedText(input.question, "question", MAX_START_QUESTION_LENGTH);
   if (!question)
     throw new Error("Research-to-Work question must not be empty");
@@ -8649,13 +8650,15 @@ function normalizeReceipt(value, canonicalProjectId4, projectSlug5) {
       bounded2.querySelection = querySelection;
     }
   }
-  for (const field2 of ["queryFingerprint", "citationBasisFingerprint", "decisionFingerprint", "draftContentHash", "promotionFingerprint", "promotionReviewer", "promotionTitleFingerprint", "promotionSlug", "leaveReceiptFingerprint", "verificationFingerprint", "lastOperation", "nextAction"]) {
+  for (const field2 of ["queryFingerprint", "citationBasisFingerprint", "decisionFingerprint", "draftContentHash", "workInputFingerprint", "promotionFingerprint", "promotionReviewer", "promotionTitleFingerprint", "promotionSlug", "leaveReceiptFingerprint", "verificationFingerprint", "lastOperation", "nextAction"]) {
     const item = value[field2];
     if (item !== void 0)
       bounded2[field2] = boundedText(item, field2, MAX_FIELD_LENGTH);
   }
-  if (value.question !== void 0)
+  if (value.question !== void 0) {
+    assertSafeSelection(value.question, "question");
     bounded2.question = boundedText(value.question, "question", MAX_START_QUESTION_LENGTH);
+  }
   if (value.failedStage !== void 0) {
     if (!RECOVERABLE_STAGES.includes(value.failedStage))
       throw new Error("Invalid Research-to-Work failed stage");
@@ -9133,6 +9136,12 @@ function createResearchToWorkCoordinator(catalog, receiptStore, promotionAuth) {
         throw new Error("Decision replay input changed");
       return replay(current);
     }
+    if (current.decisionPath) {
+      if (!current.decisionFingerprint)
+        throw new Error("Decision identity is incomplete; owner effects cannot be reconciled");
+      if (current.decisionFingerprint !== decisionFingerprint)
+        throw new Error("Decision replay input changed");
+    }
     if (current.stage !== "awaiting_decision")
       throw new Error(`Research-to-Work flow expected stage awaiting_decision, found ${current.stage}`);
     if (suppliedRevision !== void 0 && canonicalSourceRevision(suppliedRevision) !== current.sourceRevision)
@@ -9240,13 +9249,16 @@ Provenance: ${refs3.join(", ")}`,
     const current = receiptStore.read(flowId);
     if (!current)
       throw new Error(`Research-to-Work receipt not found: ${flowId}`);
-    if (current.stage === "awaiting_verification")
+    const workInputFingerprint = fingerprintRecoveryValue(input);
+    if (current.stage === "awaiting_verification") {
+      if (!current.workInputFingerprint)
+        throw new Error("Research-to-Work startWork input fingerprint is unavailable");
+      if (current.workInputFingerprint !== workInputFingerprint)
+        throw new Error("Research-to-Work startWork input changed");
       return replay(current);
+    }
     try {
       const awaiting = requireReceipt(flowId, "awaiting_work");
-      const stagingPath = receiptStore.writeStageInput?.(flowId, "awaiting_work", input);
-      if (stagingPath)
-        receiptStore.update(flowId, "awaiting_work", (item) => ({ ...item, workStagingPath: stagingPath, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }));
       if (!awaiting.workItemId)
         throw new Error("Research-to-Work Work Item identity is missing");
       const slug2 = awaiting.workItemId.split("/").at(-1);
@@ -9277,6 +9289,7 @@ Provenance: ${refs3.join(", ")}`,
         agentId: textId(started.agent ?? agent, "agent"),
         workRunId,
         workRunPath: relativePath(started.runPath ?? started.path, "Work Run path"),
+        workInputFingerprint,
         workStagingPath: void 0,
         lastOperation: "workflow.agent.start",
         nextAction: "Submit explicit verification evidence with verify.",
@@ -9764,7 +9777,8 @@ function fingerprintResearchToWorkInput(input) {
 }
 function boundedDiagnostic(error2) {
   const message = error2 instanceof Error ? error2.message : String(error2);
-  return redactAbsolutePaths(message).slice(0, MAX_FIELD_LENGTH) || "Research-to-Work operation failed";
+  const redacted = redactAbsolutePaths(message).replace(/(\b(?:token|secret|password|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+)/giu, "$1[REDACTED]");
+  return redacted.slice(0, MAX_FIELD_LENGTH) || "Research-to-Work operation failed";
 }
 function atomicJson(path4, value) {
   mkdirSync(dirname(path4), { recursive: true });

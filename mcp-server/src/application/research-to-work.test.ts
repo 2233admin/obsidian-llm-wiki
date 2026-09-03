@@ -702,6 +702,13 @@ test('coordinator preserves capture-before-issue and verifies output class befor
       'project.issue.create',
     ]);
     const work = await coordinator.startWork(decided.flowId, { agent: 'codex', role: 'worker', host: 'codex', objective: 'Implement local path' });
+    const workInput = { agent: 'codex', role: 'worker', host: 'codex', objective: 'Implement local path' };
+    const replayWork = await coordinator.startWork(decided.flowId, workInput);
+    assert.equal(replayWork.idempotentReplay, true);
+    await assert.rejects(
+      () => coordinator.startWork(decided.flowId, { ...workInput, objective: 'Changed objective' }),
+      /startWork input changed/u,
+    );
     const verificationSummary = 'verification-summary-secret-canary';
     const verificationEvidence = ['test:verification-evidence-secret-canary'];
     const verified = await coordinator.verify(work.flowId, {
@@ -990,7 +997,7 @@ test('identical start retries a failed ingest plan instead of replaying a dead-e
       if (operation === 'source.register') return { id: 'source-actual', path: '00-Inbox/Sources/source-1.md' };
       if (operation === 'source.ingest.plan') {
         plans += 1;
-        if (plans === 1) throw new Error('provider unavailable');
+        if (plans === 1) throw new Error('provider unavailable authorization=super-secret');
         return { planId: 'plan-1', sourceVersion: 'rev-1', status: 'ready' };
       }
       if (operation === 'source.ingest.run') return { run: { runId: 'run-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
@@ -1001,6 +1008,10 @@ test('identical start retries a failed ingest plan instead of replaying a dead-e
     const store = createResearchToWorkReceiptStore(vault, 'alpha');
     const coordinator = createResearchToWorkCoordinator(catalog, store);
     await assert.rejects(() => coordinator.start(startInput()), /provider unavailable/u);
+    const failed = store.read(deriveResearchToWorkFlowId(startInput()));
+    assert.ok(failed);
+    assert.equal(JSON.stringify(failed).includes('super-secret'), false);
+    assert.match(JSON.stringify(failed), /REDACTED/u);
     const retried = await coordinator.start(startInput());
     assert.equal(retried.stage, 'awaiting_decision');
     assert.equal(plans, 2);
@@ -1094,6 +1105,12 @@ test('start rejects sensitive query selection before receipt or staged-input per
       { headers: { authorization: 'secret' } },
       { mode: '-----BEGIN PRIVATE KEY-----' },
     ];
+    for (const question of ['authorization=super-secret', 'Bearer super-secret-token', 'token=secret']) {
+      await assert.rejects(
+        () => coordinator.start(startInput({ question })),
+        /sensitive/u,
+      );
+    }
     for (const selection of dangerousSelections) {
       await assert.rejects(
         () => coordinator.start({ ...startInput(), selection }),

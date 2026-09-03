@@ -46,6 +46,7 @@ export interface ResearchToWorkFlowReceipt {
   workRunId?: string;
   workRunPath?: string;
   workStagingPath?: string;
+  workInputFingerprint?: string;
   agentId?: string;
   researchDraftPath?: string;
   draftContentHash?: string;
@@ -537,6 +538,7 @@ export function canonicalizeResearchToWorkStartInput(
   const projectId = normalizeProjectId(input.projectId);
   const sourceId = boundedSourceId(input.sourceId, 'source ID');
   const sourceRevision = canonicalSourceRevision(input.sourceRevision);
+  assertSafeSelection(input.question, 'question');
   const question = boundedText(input.question, 'question', MAX_START_QUESTION_LENGTH);
   if (!question) throw new Error('Research-to-Work question must not be empty');
   const selection = boundedSelection(input.selection);
@@ -722,11 +724,14 @@ function normalizeReceipt(
       bounded.querySelection = querySelection;
     }
   }
-  for (const field of ['queryFingerprint', 'citationBasisFingerprint', 'decisionFingerprint', 'draftContentHash', 'promotionFingerprint', 'promotionReviewer', 'promotionTitleFingerprint', 'promotionSlug', 'leaveReceiptFingerprint', 'verificationFingerprint', 'lastOperation', 'nextAction'] as const) {
+  for (const field of ['queryFingerprint', 'citationBasisFingerprint', 'decisionFingerprint', 'draftContentHash', 'workInputFingerprint', 'promotionFingerprint', 'promotionReviewer', 'promotionTitleFingerprint', 'promotionSlug', 'leaveReceiptFingerprint', 'verificationFingerprint', 'lastOperation', 'nextAction'] as const) {
     const item = value[field];
     if (item !== undefined) bounded[field] = boundedText(item, field, MAX_FIELD_LENGTH);
   }
-  if (value.question !== undefined) bounded.question = boundedText(value.question, 'question', MAX_START_QUESTION_LENGTH);
+  if (value.question !== undefined) {
+    assertSafeSelection(value.question, 'question');
+    bounded.question = boundedText(value.question, 'question', MAX_START_QUESTION_LENGTH);
+  }
   if (value.failedStage !== undefined) {
     if (!RECOVERABLE_STAGES.includes(value.failedStage)) throw new Error('Invalid Research-to-Work failed stage');
     bounded.failedStage = value.failedStage;
@@ -1240,6 +1245,10 @@ export function createResearchToWorkCoordinator(
       if (current.decisionFingerprint && current.decisionFingerprint !== decisionFingerprint) throw new Error('Decision replay input changed');
       return replay(current);
     }
+    if (current.decisionPath) {
+      if (!current.decisionFingerprint) throw new Error('Decision identity is incomplete; owner effects cannot be reconciled');
+      if (current.decisionFingerprint !== decisionFingerprint) throw new Error('Decision replay input changed');
+    }
     if (current.stage !== 'awaiting_decision') throw new Error(`Research-to-Work flow expected stage awaiting_decision, found ${current.stage}`);
     if (suppliedRevision !== undefined && canonicalSourceRevision(suppliedRevision) !== current.sourceRevision) throw new Error('Source revision is stale');
     if (input.queryFingerprint !== undefined && input.queryFingerprint !== current.queryFingerprint) throw new Error('Query fingerprint is stale');
@@ -1339,11 +1348,14 @@ export function createResearchToWorkCoordinator(
   const startWork = async (flowId: string, input: ResearchToWorkStartWorkInput): Promise<ResearchToWorkResult> => {
     const current = receiptStore.read(flowId);
     if (!current) throw new Error(`Research-to-Work receipt not found: ${flowId}`);
-    if (current.stage === 'awaiting_verification') return replay(current);
+    const workInputFingerprint = fingerprintRecoveryValue(input);
+    if (current.stage === 'awaiting_verification') {
+      if (!current.workInputFingerprint) throw new Error('Research-to-Work startWork input fingerprint is unavailable');
+      if (current.workInputFingerprint !== workInputFingerprint) throw new Error('Research-to-Work startWork input changed');
+      return replay(current);
+    }
     try {
       const awaiting = requireReceipt(flowId, 'awaiting_work');
-      const stagingPath = receiptStore.writeStageInput?.(flowId, 'awaiting_work', input);
-      if (stagingPath) receiptStore.update(flowId, 'awaiting_work', (item) => ({ ...item, workStagingPath: stagingPath, updatedAt: new Date().toISOString() }));
       if (!awaiting.workItemId) throw new Error('Research-to-Work Work Item identity is missing');
       const slug = awaiting.workItemId.split('/').at(-1)!;
       const issue = asRecord(await invoke('project.issue.get', { project: awaiting.projectId, slug }));
@@ -1371,6 +1383,7 @@ export function createResearchToWorkCoordinator(
         agentId: textId(started.agent ?? agent, 'agent'),
         workRunId,
         workRunPath: relativePath(started.runPath ?? started.path, 'Work Run path'),
+        workInputFingerprint,
         workStagingPath: undefined,
         lastOperation: 'workflow.agent.start',
         nextAction: 'Submit explicit verification evidence with verify.',
@@ -1854,7 +1867,11 @@ function fingerprintResearchToWorkInput(input: ResearchToWorkStartInput): string
 }
 function boundedDiagnostic(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  return redactAbsolutePaths(message).slice(0, MAX_FIELD_LENGTH) || 'Research-to-Work operation failed';
+  const redacted = redactAbsolutePaths(message).replace(
+    /(\b(?:token|secret|password|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+)/giu,
+    '$1[REDACTED]',
+  );
+  return redacted.slice(0, MAX_FIELD_LENGTH) || 'Research-to-Work operation failed';
 }
 function atomicJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
