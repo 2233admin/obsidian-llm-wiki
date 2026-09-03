@@ -109,11 +109,11 @@ export async function createCliRuntime(
     const agentRunnerPort = new LegacyAgentRunnerAdapter(agentExecution, { vaultPath });
     await agentRunnerPort.recover();
 
+    vault = new FsTransport(vaultPath);
     const config: VaultMindConfig = {
       vault_path: vaultPath,
-      config_path: undefined,
       collaboration: {
-        actor: options.trustedAuth?.actor ?? 'untrusted-cli',
+        actor: options.trustedAuth?.actor ?? runtimeEnvironment.VAULT_MIND_ACTOR ?? 'untrusted-cli',
         role: options.trustedAuth?.role ?? 'agent',
         enforce: false,
       },
