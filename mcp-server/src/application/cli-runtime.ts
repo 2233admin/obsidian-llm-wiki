@@ -17,6 +17,10 @@ export interface CliRuntimeOptions {
   environment?: NodeJS.ProcessEnv;
   compilerPath?: string;
   python?: string;
+  trustedAuth?: {
+    actor: string;
+    role: "human" | "approver" | "admin";
+  };
 }
 
 /**
@@ -105,13 +109,12 @@ export async function createCliRuntime(
     const agentRunnerPort = new LegacyAgentRunnerAdapter(agentExecution, { vaultPath });
     await agentRunnerPort.recover();
 
-    vault = new FsTransport(vaultPath);
     const config: VaultMindConfig = {
       vault_path: vaultPath,
       config_path: undefined,
       collaboration: {
-        actor: runtimeEnvironment.VAULT_MIND_ACTOR ?? 'llmwiki-cli',
-        role: runtimeEnvironment.VAULT_MIND_ROLE ?? 'human',
+        actor: options.trustedAuth?.actor ?? 'untrusted-cli',
+        role: options.trustedAuth?.role ?? 'agent',
         enforce: false,
       },
     };
@@ -121,6 +124,7 @@ export async function createCliRuntime(
       error: (message) => process.stderr.write(`[ERROR] ${message}\n`),
     };
 
+    if (!vault) throw new Error("CLI vault transport failed to initialize");
     return createApplicationRuntime({
       compileTrigger,
       compileRunPort,

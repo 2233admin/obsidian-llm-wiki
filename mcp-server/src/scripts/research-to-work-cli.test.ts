@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FilesystemAdapter } from "../adapters/filesystem.js";
 import { LegacyCompileRunAdapter } from "../compile/compile-run-port.js";
-import { createCliRuntime, resolveCompilerPath } from "../application/cli-runtime.js";
+import { createCliRuntime, resolveCompilerPath, type CliRuntimeOptions } from "../application/cli-runtime.js";
 import {
   main,
   parseArgs,
@@ -83,6 +83,11 @@ test("safeCliError uses injected environment and bounds redacted output", () => 
   assert.ok(error.message.length <= 512);
   assert.doesNotMatch(error.message, /injected-cli-secret/u);
 });
+test("safeCliError redacts short injected secrets", () => {
+  const error = safeCliError(new Error("TOKEN=x diagnostic"), { TOKEN: "x" });
+  assert.doesNotMatch(error.message, /TOKEN=x/u);
+  assert.match(error.message, /TOKEN=\[REDACTED\]/u);
+});
 
 
 test("bundled CLI compiler resolution finds the packaged repo compiler without environment overrides", () => {
@@ -148,6 +153,50 @@ test("main emits one JSON success result and disposes the runtime", async () => 
     assert.equal(result.stage, "awaiting_decision");
     assert.deepEqual(result.citations, ["Evidence/note.md"]);
     assert.equal(disposed.value, true);
+  } finally {
+    rmSync(vaultPath, { recursive: true, force: true });
+  }
+});
+test("CLI environment cannot spoof promotion identity", async () => {
+  const captured: CliRuntimeOptions[] = [];
+  const vaultPath = mkdtempSync(join(tmpdir(), "research-to-work-cli-auth-"));
+  try {
+    await main(
+      ["research-to-work", "inspect", "--vault", vaultPath, "--flow-id", "research-to-work/demo/flow"],
+      {
+        environment: { VAULT_MIND_ACTOR: "mallory", VAULT_MIND_ROLE: "human" },
+        createRuntime: async (runtimeOptions) => {
+          captured.push(runtimeOptions);
+          return fakeRuntime({ value: false });
+        },
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.equal(captured[0]?.trustedAuth, undefined);
+  } finally {
+    rmSync(vaultPath, { recursive: true, force: true });
+  }
+});
+
+test("host-injected trusted auth is passed separately from CLI environment", async () => {
+  const captured: CliRuntimeOptions[] = [];
+  const vaultPath = mkdtempSync(join(tmpdir(), "research-to-work-cli-trusted-auth-"));
+  try {
+    await main(
+      ["research-to-work", "inspect", "--vault", vaultPath, "--flow-id", "research-to-work/demo/flow"],
+      {
+        environment: { VAULT_MIND_ACTOR: "mallory", VAULT_MIND_ROLE: "human" },
+        trustedAuth: { actor: "codex", role: "human" },
+        createRuntime: async (runtimeOptions) => {
+          captured.push(runtimeOptions);
+          return fakeRuntime({ value: false });
+        },
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      },
+    );
+    assert.deepEqual(captured[0]?.trustedAuth, { actor: "codex", role: "human" });
   } finally {
     rmSync(vaultPath, { recursive: true, force: true });
   }

@@ -68,6 +68,11 @@ export interface CliIo {
 export interface RunCliOptions extends CliIo {
   createRuntime?: CliRuntimeFactory;
   environment?: NodeJS.ProcessEnv;
+  /**
+   * Host-injected, non-CLI-configurable identity used for promotion.
+   * Environment variables are deliberately not accepted as authentication.
+   */
+  trustedAuth?: CliRuntimeOptions["trustedAuth"];
 }
 
 export function parseArgs(argv: readonly string[]): ResearchToWorkCliArgs {
@@ -154,7 +159,7 @@ function redactCliErrorText(message: string, environment: NodeJS.ProcessEnv): st
   const secretValues = Object.entries(environment)
     .filter(([name, value]) => credentialName.test(name) && Boolean(value))
     .map(([, value]) => value!)
-    .filter((value) => value.length >= 4);
+    .filter((value, index, values) => values.indexOf(value) === index);
   for (const value of secretValues) redacted = redacted.split(value).join("[REDACTED]");
   const credentialAssignment = new RegExp(
     `(\\b(?:[A-Za-z][A-Za-z0-9_.-]*)?${credentialNamePattern}[A-Za-z0-9_.-]*\\s*[=:]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,;)}\\]]+)`,
@@ -177,7 +182,7 @@ function redactCliErrorText(message: string, environment: NodeJS.ProcessEnv): st
 
 export async function executeResearchToWork(
   args: ResearchToWorkCliArgs,
-  options: Pick<RunCliOptions, "createRuntime" | "environment"> = {},
+  options: Pick<RunCliOptions, "createRuntime" | "environment" | "trustedAuth"> = {},
 ): Promise<Record<string, unknown>> {
   const payload = args.inputFile ? readJsonPayload(args.inputFile) : undefined;
   const projectId = projectIdFor(args, payload);
@@ -185,6 +190,7 @@ export async function executeResearchToWork(
   const runtime = await createRuntime({
     vaultPath: args.vaultPath,
     ...(options.environment ? { environment: options.environment } : {}),
+    ...(options.trustedAuth ? { trustedAuth: options.trustedAuth } : {}),
   });
   try {
     await runtime.ready;

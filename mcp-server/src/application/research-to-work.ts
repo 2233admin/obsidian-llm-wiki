@@ -424,7 +424,7 @@ export function createResearchToWorkReceiptStore(
         const persisted = JSON.parse(readFileSync(path, 'utf8')) as unknown;
         return parseStageInputPayload(persisted, flowId, sourceExists);
       } catch (error) {
-        if (error instanceof Error && /staged input (?:flow ID|identity|envelope)/u.test(error.message)) throw error;
+        if (error instanceof Error && /staged input (?:flow ID|identity|envelope|exceeds)/u.test(error.message)) throw error;
         return undefined;
       }
     },
@@ -753,18 +753,25 @@ function assertRequestedFlowIdentity(current: ResearchToWorkFlowReceipt, request
   }
 }
 function parseStageInputPayload(value: unknown, flowId: string, allowLegacy: boolean): Record<string, unknown> | undefined {
+  if (Buffer.byteLength(JSON.stringify(value), 'utf8') > MAX_STAGE_INPUT_BYTES) {
+    throw new Error('Research-to-Work staged input exceeds its size limit');
+  }
   if (isRecord(value) && 'flowId' in value) {
     if (typeof value.flowId !== 'string' || !('value' in value) || !isRecord(value.value)) {
       throw new Error('Research-to-Work staged input envelope is malformed');
     }
     if (value.flowId !== flowId) throw new Error('Research-to-Work staged input flow ID does not match the requested flow');
-    assertSafeSelection(value.value);
-    return value.value;
+    const safeValue = boundedRecoveryValue(value.value, 0);
+    if (!isRecord(safeValue)) throw new Error('Research-to-Work staged input envelope is malformed');
+    assertSafeSelection(safeValue);
+    return safeValue;
   }
   if (!allowLegacy) throw new Error('Research-to-Work staged input identity is missing');
   if (!isRecord(value)) return undefined;
-  assertSafeSelection(value);
-  return value;
+  const safeValue = boundedRecoveryValue(value, 0);
+  if (!isRecord(safeValue)) return undefined;
+  assertSafeSelection(safeValue);
+  return safeValue;
 }
 function assertCanonicalStageFlowId(flowId: string, projectSlug: string): void {
   const canonical = `${RECEIPT_NAMESPACE}/${projectSlug}/${flowFileSegment(flowId, projectSlug)}`;
