@@ -88,6 +88,16 @@ test("safeCliError redacts short injected secrets", () => {
   assert.doesNotMatch(error.message, /TOKEN=x/u);
   assert.match(error.message, /TOKEN=\[REDACTED\]/u);
 });
+
+test("safeCliError redacts schemes, JWT assignments, qualified keys, nested values, and escaped quotes", () => {
+  const message = 'Authorization: Bearer eyJ.jwt.secret Basic basic-secret jwt=eyJ.raw.jwt standalone eyJheader.payload.signature compact eyJhbGciOiJub25lIn0.e30. hs256 eyJhbGciOiJIUzI1NiJ9.e30.sig foo.apiToken="quoted-token" nested={"private_key":"pem-secret"} client_secret="escaped-secret\\"suffix"';
+  const redacted = safeCliError(new Error(message), {}).message;
+  for (const secret of ['eyJ.jwt.secret', 'basic-secret', 'eyJ.raw.jwt', 'eyJheader.payload.signature', 'eyJhbGciOiJub25lIn0.e30.', 'eyJhbGciOiJIUzI1NiJ9.e30.sig', 'quoted-token', 'pem-secret', 'escaped-secret', 'suffix']) {
+    assert.doesNotMatch(redacted, new RegExp(secret.replace(/[.]/gu, '\\.'), 'u'));
+  }
+  assert.match(redacted, /Authorization: \[REDACTED\]/u);
+  assert.match(redacted, /Basic \[REDACTED\]/u);
+});
 test("safeCliError redacts Unix paths after punctuation delimiters", () => {
   for (const message of [
     "path:/private/secret.txt",
@@ -185,6 +195,7 @@ test("CLI environment cannot spoof promotion identity", async () => {
       },
     );
     assert.equal(captured[0]?.trustedAuth, undefined);
+    assert.equal(captured[0]?.readOnly, true);
   } finally {
     rmSync(vaultPath, { recursive: true, force: true });
   }

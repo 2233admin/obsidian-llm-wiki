@@ -20,6 +20,7 @@ import {
   deriveResearchToWorkFlowId,
   fingerprintResearchToWorkStartInput,
   type ResearchToWorkFlowReceipt,
+  type ResearchToWorkFlowReceiptStore,
   type ResearchToWorkStartInput,
 } from './research-to-work.js';
 import { validateWorkflowAgentLeaveRequestV2 } from '../workflow/output-governance.js';
@@ -543,10 +544,15 @@ test('start rejects credential-bearing URL queries and conflicting source descri
 
   const descriptorVault = mkdtempSync(join(tmpdir(), 'research-to-work-source-descriptor-'));
   try {
-    const catalog = fakeCatalog((operation) => {
+    let omittedTypeRegistration: Record<string, unknown> | undefined;
+    const catalog = fakeCatalog((operation, params) => {
       if (operation === 'source.get') throw new Error('not registered');
       if (operation === 'source.list') return { sources: [] };
       if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
+      if (operation === 'source.register') {
+        omittedTypeRegistration = params;
+        return { id: 'source-1' };
+      }
       throw new Error(`unexpected operation ${operation}`);
     });
     const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(descriptorVault, 'alpha'));
@@ -560,8 +566,30 @@ test('start rejects credential-bearing URL queries and conflicting source descri
     assert.equal(catalog.calls.some(({ operation }) => operation === 'source.register'), false);
     await assert.rejects(
       () => coordinator.start(startInput({
+        sourceId: 'Notes/source.md',
+        source: { input: 'Notes/source.md' },
+      })),
+      /unexpected operation/u,
+    );
+    assert.equal(omittedTypeRegistration?.inputType, 'vaultPath');
+    await assert.rejects(
+      () => coordinator.start(startInput({
         sourceId: 'Notes/intended.md',
         source: { inputType: 'vaultPath', input: 'Notes/other.md' },
+      })),
+      /source descriptor input conflicts/u,
+    );
+    await assert.rejects(
+      () => coordinator.start(startInput({
+        sourceId: 'source-1',
+        source: { inputType: 'vaultPath', input: 'Notes/source-1.md' },
+      })),
+      /opaque source descriptor requires matching source id/u,
+    );
+    await assert.rejects(
+      () => coordinator.start(startInput({
+        sourceId: 'source.md',
+        source: { id: 'source.md', inputType: 'vaultPath', input: 'other.md' },
       })),
       /source descriptor input conflicts/u,
     );
@@ -645,7 +673,7 @@ test('coordinator start invokes the exact governed operation sequence and persis
     const receiptStore = createResearchToWorkReceiptStore(vault, 'alpha');
     const result = await createResearchToWorkCoordinator(catalog, receiptStore).start({
       ...startInput(),
-      source: { inputType: 'vaultPath', input: 'Notes/source-1.md', title: 'Source 1' },
+      source: { id: 'source-1', inputType: 'vaultPath', input: 'Notes/source-1.md', title: 'Source 1' },
     } as ResearchToWorkStartInput & { source: Record<string, unknown> });
     assert.deepEqual(catalog.calls.map((call) => call.operation), [
       'source.get',
@@ -730,6 +758,60 @@ test('coordinator preserves capture-before-issue and verifies output class befor
     assert.equal(catalog.calls.at(-1)?.operation, 'memory.research.record.save');
     assert.equal(verified.receipt.leaveReceiptFingerprint, 'sha256:leave-route');
     assert.equal(verified.stage, 'awaiting_promotion');
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('startWork replays a staged owner result after receipt finalization is interrupted', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-startwork-interrupted-'));
+  try {
+    let starts = 0;
+    let interruptFinalization = true;
+    const catalog = fakeCatalog((operation, params) => {
+      if (operation === 'project.context.resolve') return { projectId: 'project/alpha' };
+      if (operation === 'source.register') return { id: 'source-actual', path: '00-Inbox/Sources/source-1.md' };
+      if (operation === 'source.ingest.plan') return { planId: 'plan-1', sourceVersion: 'rev-1', status: 'ready' };
+      if (operation === 'source.ingest.run') return { run: { runId: 'run-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'source.ingest.verify') return { verified: true, run: { state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
+      if (operation === 'query.answer') return { trace: { fingerprint: 'sha256:query' }, citations: [{ path: '00-Inbox/Evidence/source-1.md#L1' }] };
+      if (operation === 'conversation.decision.capture') return { path: '10-Projects/alpha/decision.md' };
+      if (operation === 'project.issue.create') return { entity: 'project/alpha/issue/implement', id: 'alpha/implement', path: '01-Projects/alpha/issues/implement.md' };
+      if (operation === 'project.issue.get') return { issue: { entity: 'project/alpha/issue/implement', projectId: 'project/alpha' } };
+      if (operation === 'workflow.agent.start') {
+        starts += 1;
+        return { workRunId: 'work-run/interrupted', agent: 'codex', runPath: '01-Projects/alpha/runs/interrupted' };
+      }
+      throw new Error(`unexpected operation ${operation} ${JSON.stringify(params)}`);
+    });
+    const base = createResearchToWorkReceiptStore(vault, 'alpha');
+    const store: ResearchToWorkFlowReceiptStore = {
+      ...base,
+      update(flowId, expectedStage, updater) {
+        const current = base.read(flowId);
+        if (interruptFinalization && current) {
+          const candidate = updater(current);
+          if (candidate.stage === 'awaiting_verification' && candidate.workRunId) {
+            interruptFinalization = false;
+            throw new Error('receipt finalization interrupted');
+          }
+        }
+        return base.update(flowId, expectedStage, updater);
+      },
+    };
+    const coordinator = createResearchToWorkCoordinator(catalog, store);
+    const started = await coordinator.start(startInput());
+    const decided = await coordinator.decide(started.flowId, { title: 'Implement', nextAction: 'Implement' });
+    await assert.rejects(
+      () => coordinator.startWork(decided.flowId, { agent: 'codex', role: 'worker', host: 'codex', objective: 'Implement' }),
+      /receipt finalization interrupted/u,
+    );
+    const workInput = { agent: 'codex', role: 'worker', host: 'codex', objective: 'Implement' };
+    await assert.rejects(() => coordinator.startWork(decided.flowId, { ...workInput, objective: 'Changed' }), /startWork input changed/u);
+    const replayed = await coordinator.startWork(decided.flowId, workInput);
+    assert.equal(replayed.idempotentReplay, undefined);
+    assert.equal(replayed.stage, 'awaiting_verification');
+    assert.equal(starts, 1);
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
@@ -997,7 +1079,7 @@ test('identical start retries a failed ingest plan instead of replaying a dead-e
       if (operation === 'source.register') return { id: 'source-actual', path: '00-Inbox/Sources/source-1.md' };
       if (operation === 'source.ingest.plan') {
         plans += 1;
-        if (plans === 1) throw new Error('provider unavailable authorization=super-secret');
+        if (plans === 1) throw new Error('provider unavailable authorization=super-secret AWS_ACCESS_KEY_ID=AKIA123 githubToken=gh-secret client_secret=oauth-secret Authorization: Bearer jwt-secret Basic basic-secret jwt=eyJ.raw.jwt standalone eyJheader.payload.signature compact eyJhbGciOiJub25lIn0.e30. hs256 eyJhbGciOiJIUzI1NiJ9.e30.sig client_secret="escaped-secret\\"suffix" payload={"nested":{"private_key":"pem-secret"}}');
         return { planId: 'plan-1', sourceVersion: 'rev-1', status: 'ready' };
       }
       if (operation === 'source.ingest.run') return { run: { runId: 'run-1', state: 'succeeded' }, evidencePath: '00-Inbox/Evidence/source-1.md' };
@@ -1010,12 +1092,52 @@ test('identical start retries a failed ingest plan instead of replaying a dead-e
     await assert.rejects(() => coordinator.start(startInput()), /provider unavailable/u);
     const failed = store.read(deriveResearchToWorkFlowId(startInput()));
     assert.ok(failed);
-    assert.equal(JSON.stringify(failed).includes('super-secret'), false);
-    assert.match(JSON.stringify(failed), /REDACTED/u);
+    const serialized = JSON.stringify(failed);
+    for (const secret of ['super-secret', 'AKIA123', 'gh-secret', 'oauth-secret', 'jwt-secret', 'basic-secret', 'eyJ.raw.jwt', 'eyJheader.payload.signature', 'eyJhbGciOiJub25lIn0.e30.', 'eyJhbGciOiJIUzI1NiJ9.e30.sig', 'escaped-secret', 'suffix', 'pem-secret']) {
+      assert.equal(serialized.includes(secret), false);
+    }
+    assert.match(serialized, /REDACTED/u);
     const retried = await coordinator.start(startInput());
     assert.equal(retried.stage, 'awaiting_decision');
     assert.equal(plans, 2);
     assert.equal(store.read(deriveResearchToWorkFlowId(startInput())), undefined);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('startWork rejects an owner sidecar without an exact input fingerprint', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-startwork-incomplete-'));
+  try {
+    let starts = 0;
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    const flowId = 'research-to-work/alpha/incomplete-owner-sidecar';
+    store.write(receipt({
+      flowId,
+      stage: 'awaiting_work',
+      projectId: 'project/alpha',
+      workItemId: 'project/alpha/issue/implement',
+    }));
+    store.writeStageInput?.(flowId, 'awaiting_work', {
+      workRunId: 'work-run/stale',
+      agentId: 'codex',
+      workRunPath: '01-Projects/alpha/runs/stale',
+    });
+    const catalog = fakeCatalog((operation) => {
+      if (operation === 'project.issue.get') return { issue: { entity: 'project/alpha/issue/implement', projectId: 'project/alpha' } };
+      if (operation === 'workflow.agent.start') {
+        starts += 1;
+        return { workRunId: 'work-run/new', agent: 'codex', runPath: '01-Projects/alpha/runs/new' };
+      }
+      throw new Error(`unexpected operation ${operation}`);
+    });
+    const coordinator = createResearchToWorkCoordinator(catalog, store);
+    await assert.rejects(
+      () => coordinator.startWork(flowId, { agent: 'codex', objective: 'Implement' }),
+      /startWork input changed/u,
+    );
+    assert.equal(starts, 0);
+    assert.equal(store.read(flowId)?.stage, 'failed');
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
@@ -1038,6 +1160,14 @@ test('decide freshness probes reuse the complete start query selection', async (
     });
     const coordinator = createResearchToWorkCoordinator(catalog, createResearchToWorkReceiptStore(vault, 'alpha'));
     const started = await coordinator.start({ ...startInput(), selection });
+    const lateSecret = {
+      title: 'Implement',
+      nextAction: 'Implement',
+      ...Object.fromEntries(Array.from({ length: 65 }, (_, index) => [`field${index}`, `value-${index}`])),
+      zzz_apiToken: 'late-secret',
+    };
+    await assert.rejects(() => coordinator.decide(started.flowId, lateSecret), /sensitive key/u);
+    await assert.rejects(() => coordinator.decide(started.flowId, { title: 'Implement', nextAction: 'Implement', unknownField: 'ignored' }), /unknown field/u);
     await coordinator.decide(started.flowId, { title: 'Implement', nextAction: 'Implement' });
     const probes = catalog.calls.filter(({ operation }) => operation === 'query.answer' || operation === 'source.ingest.plan');
     const plans = catalog.calls.filter(({ operation }) => operation === 'source.ingest.plan');
@@ -1050,6 +1180,31 @@ test('decide freshness probes reuse the complete start query selection', async (
     assert.deepEqual(probes.at(-1)?.params, { ...selection, query: startInput().question });
     const inspected = await coordinator.inspect(started.flowId);
     assert.equal(inspected.diagnostics?.includes('missing_query_trace'), false);
+  } finally {
+    rmSync(vault, { recursive: true, force: true });
+  }
+});
+
+test('decide rejects late sensitive input before failed-state recovery mutates the receipt', async () => {
+  const vault = mkdtempSync(join(tmpdir(), 'research-to-work-decision-validation-'));
+  try {
+    const flow = receipt({ stage: 'failed', failedStage: 'awaiting_decision' });
+    const store = createResearchToWorkReceiptStore(vault, 'alpha');
+    store.write(flow);
+    const before = JSON.stringify(store.read(flow.flowId));
+    const catalog = fakeCatalog(() => {
+      throw new Error('owner should not run for rejected decision input');
+    });
+    const coordinator = createResearchToWorkCoordinator(catalog, store);
+    const lateSecret = {
+      title: 'Implement',
+      nextAction: 'Implement',
+      ...Object.fromEntries(Array.from({ length: 65 }, (_, index) => [`field${index}`, `value-${index}`])),
+      zzz_apiToken: 'late-secret',
+    };
+    await assert.rejects(() => coordinator.decide(flow.flowId, lateSecret), /sensitive key/u);
+    assert.equal(JSON.stringify(store.read(flow.flowId)), before);
+    assert.equal(catalog.calls.length, 0);
   } finally {
     rmSync(vault, { recursive: true, force: true });
   }
@@ -1192,20 +1347,21 @@ test('start rejects every remote or missing citation target', async () => {
     rmSync(vault, { recursive: true, force: true });
   }
 });
-
-test('inspect reports stage-aware missing identities and stale query trace', async () => {
+test('inspect reconstructs the query trace without invoking query.answer providers', async () => {
   const vault = mkdtempSync(join(tmpdir(), 'research-to-work-inspect-'));
   try {
     const store = createResearchToWorkReceiptStore(vault, 'alpha');
     const flowId = 'research-to-work/alpha/inspect-missing';
     store.write(receipt({ flowId, stage: 'awaiting_verification', question: 'Question?', queryFingerprint: 'sha256:expected' }));
+    const calls: string[] = [];
     const catalog = fakeCatalog((operation) => {
+      calls.push(operation);
       if (operation === 'source.get') return { id: 'source-1' };
-      if (operation === 'query.answer') return { trace: { fingerprint: 'sha256:drift' }, citations: [] };
       throw new Error('record unavailable');
     });
     const inspected = await createResearchToWorkCoordinator(catalog, store).inspect(flowId);
-    assert.ok(inspected.diagnostics?.includes('stale_query_fingerprint'));
+    assert.equal(calls.includes('query.answer'), false);
+    assert.equal(inspected.diagnostics?.includes('stale_query_fingerprint'), false);
     assert.ok(inspected.diagnostics?.includes('missing_work_item_id'));
     assert.ok(inspected.diagnostics?.includes('missing_agent_id'));
     assert.ok(inspected.diagnostics?.includes('missing_work_run_id'));

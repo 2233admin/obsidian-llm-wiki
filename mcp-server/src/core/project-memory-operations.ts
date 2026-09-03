@@ -791,9 +791,18 @@ function snapshotText(vaultPath: string, store: VaultStore | undefined, path: st
     return content === null ? { exists: false } : { exists: true, content };
   }
   const fullPath = resolve(vaultPath, ...path.split('/'));
-  return existsSync(fullPath) ? { exists: true, content: readFileSync(fullPath, 'utf8') } : { exists: false };
-}
+  if (!existsSync(fullPath)) return { exists: false };
+  try {
+    const vaultRoot = realpathSync(vaultPath);
+    const realFile = realpathSync(fullPath);
+    const relativePath = relative(vaultRoot, realFile);
+    if (relativePath.startsWith('..') || isAbsolute(relativePath)) return { exists: false };
+    return { exists: true, content: readFileSync(realFile, 'utf8') };
+  } catch {
+    return { exists: false };
+  }
 
+}
 function restoreText(vaultPath: string, store: VaultStore | undefined, path: string, snapshot: TextSnapshot): void {
   try {
     if (snapshot.exists) {
