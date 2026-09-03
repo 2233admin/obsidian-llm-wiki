@@ -154,7 +154,7 @@ export function safeCliError(error: unknown, environment: NodeJS.ProcessEnv = pr
 
 function redactCliErrorText(message: string, environment: NodeJS.ProcessEnv): string {
   let redacted = message;
-  const credentialNamePattern = "(?:token|secret|password|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key)";
+  const credentialNamePattern = "(?:token|secret|password|passwd|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key|jwt)";
   const credentialName = new RegExp(credentialNamePattern, "iu");
   const secretValues = Object.entries(environment)
     .filter(([name, value]) => credentialName.test(name) && Boolean(value))
@@ -162,10 +162,15 @@ function redactCliErrorText(message: string, environment: NodeJS.ProcessEnv): st
     .filter((value, index, values) => values.indexOf(value) === index);
   for (const value of secretValues) redacted = redacted.split(value).join("[REDACTED]");
   const credentialAssignment = new RegExp(
-    `(\\b(?:[A-Za-z][A-Za-z0-9_.-]*)?${credentialNamePattern}[A-Za-z0-9_.-]*\\s*[=:]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,;)}\\]]+)`,
+    `(["']?(?:[A-Za-z0-9][A-Za-z0-9_.-]*[_-])?${credentialNamePattern}[A-Za-z0-9_.-]*["']?\\s*[=:]\\s*)(?:"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^\\s,;)}\\]]+)`,
     "giu",
   );
+  redacted = redacted.replace(/\b(?:bearer|basic)\s+[^\s,;)}\]]+/giu, (match) => `${match.split(/\s+/u)[0]} [REDACTED]`);
   redacted = redacted.replace(credentialAssignment, "$1[REDACTED]");
+  redacted = redacted.replace(
+    /(^|[^\p{L}\p{N}_-])(eyJ[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{0,512}\.[A-Za-z0-9_-]{0,1024})(?=$|[^\p{L}\p{N}_-])/gu,
+    "$1[REDACTED]",
+  );
   redacted = redacted.replace(/\bfile:\/\/[^\n"'`,;)}\]]+/giu, "file://[redacted-path]");
   redacted = redacted.replace(/\b[A-Za-z]:[\\/][^\n"'`,;)}\]]+/gu, "[redacted-path]");
   redacted = redacted.replace(/(^|[\s("'=])\\\\[^\n"'`,;)}\]]+/gu, "$1[redacted-path]");
@@ -189,6 +194,7 @@ export async function executeResearchToWork(
   const createRuntime = options.createRuntime ?? ((runtimeOptions) => createCliRuntime(runtimeOptions));
   const runtime = await createRuntime({
     vaultPath: args.vaultPath,
+    ...(args.command === "inspect" ? { readOnly: true } : {}),
     ...(options.environment ? { environment: options.environment } : {}),
     ...(options.trustedAuth ? { trustedAuth: options.trustedAuth } : {}),
   });

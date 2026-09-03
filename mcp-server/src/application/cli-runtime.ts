@@ -21,6 +21,7 @@ export interface CliRuntimeOptions {
     actor: string;
     role: "human" | "approver" | "admin";
   };
+  readOnly?: boolean;
 }
 
 /**
@@ -97,7 +98,7 @@ export async function createCliRuntime(
       environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment),
     });
     const compileRunPort = new LegacyCompileRunAdapter(compileTrigger, { vaultPath });
-    await compileRunPort.recover();
+    if (!options.readOnly) await compileRunPort.recover();
     compileTrigger.setRunScheduler(compileRunPort);
 
     agentExecution = new PythonEvaluateRunner({
@@ -107,8 +108,7 @@ export async function createCliRuntime(
       environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment),
     });
     const agentRunnerPort = new LegacyAgentRunnerAdapter(agentExecution, { vaultPath });
-    await agentRunnerPort.recover();
-
+    if (!options.readOnly) await agentRunnerPort.recover();
     vault = new FsTransport(vaultPath);
     const config: VaultMindConfig = {
       vault_path: vaultPath,

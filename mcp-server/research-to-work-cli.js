@@ -8801,6 +8801,9 @@ function decodeUriParams(raw) {
   });
 }
 function assertSourceDescriptor(canonicalSourceId, source, inputType) {
+  if (source.id !== void 0 && (typeof source.id !== "string" || source.id.trim() !== canonicalSourceId)) {
+    throw new Error("Research-to-Work source descriptor id conflicts with source ID");
+  }
   if (source.inputType !== void 0 && (typeof source.inputType !== "string" || source.inputType.trim() !== inputType)) {
     throw new Error("Research-to-Work source descriptor inputType conflicts with source ID");
   }
@@ -8819,7 +8822,11 @@ function assertSourceDescriptor(canonicalSourceId, source, inputType) {
   }
   if (inputType === "vaultPath") {
     const normalizedDescriptor = normalizeVaultPath(descriptorInput);
-    if (canonicalSourceId.includes("/") && normalizedDescriptor !== normalizeVaultPath(canonicalSourceId)) {
+    const canonicalLooksLikeVaultPath = canonicalSourceId.includes("/") || /\.[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(canonicalSourceId);
+    if (!canonicalLooksLikeVaultPath && source.id === void 0) {
+      throw new Error("Research-to-Work opaque source descriptor requires matching source id");
+    }
+    if (canonicalLooksLikeVaultPath && normalizedDescriptor !== normalizeVaultPath(canonicalSourceId)) {
       throw new Error("Research-to-Work source descriptor input conflicts with source ID");
     }
   }
@@ -9132,7 +9139,10 @@ function createResearchToWorkCoordinator(catalog, receiptStore, promotionAuth) {
       nextAction: nextAction2
     });
     if (current.stage === "awaiting_work") {
-      if (current.decisionFingerprint && current.decisionFingerprint !== decisionFingerprint)
+      if (!current.decisionFingerprint || !current.decisionPath || !current.workItemId) {
+        throw new Error("Decision identity is incomplete; owner effects cannot be reconciled");
+      }
+      if (current.decisionFingerprint !== decisionFingerprint)
         throw new Error("Decision replay input changed");
       return replay(current);
     }
@@ -9257,10 +9267,16 @@ Provenance: ${refs3.join(", ")}`,
         throw new Error("Research-to-Work startWork input changed");
       return replay(current);
     }
+    if (current.stage === "awaiting_work" && current.workInputFingerprint && current.workInputFingerprint !== workInputFingerprint) {
+      throw new Error("Research-to-Work startWork input changed");
+    }
     try {
       const awaiting = requireReceipt(flowId, "awaiting_work");
       if (!awaiting.workItemId)
         throw new Error("Research-to-Work Work Item identity is missing");
+      if (awaiting.workInputFingerprint && awaiting.workInputFingerprint !== workInputFingerprint) {
+        throw new Error("Research-to-Work startWork input changed");
+      }
       const slug2 = awaiting.workItemId.split("/").at(-1);
       const issue3 = asRecord(await invoke("project.issue.get", { project: awaiting.projectId, slug: slug2 }));
       const issueView2 = asRecord(issue3.issue ?? issue3);
@@ -9270,6 +9286,48 @@ Provenance: ${refs3.join(", ")}`,
       if (issueIdentity !== void 0 && issueIdentity !== awaiting.workItemId)
         throw new Error("Work Item identity does not belong to the Project");
       const agent = textId(input.agent ?? "agent", "agent");
+      const staged = receiptStore.readStageInput?.(flowId, "awaiting_work");
+      const stagedOwnerFields = staged && [
+        staged.workRunId,
+        staged.agentId,
+        staged.workRunPath
+      ].some((value) => value !== void 0);
+      if (stagedOwnerFields) {
+        if (staged.workInputFingerprint !== workInputFingerprint) {
+          throw new Error("Research-to-Work startWork input changed");
+        }
+        if (typeof staged.workRunId !== "string" || typeof staged.agentId !== "string" || typeof staged.workRunPath !== "string") {
+          throw new Error("Research-to-Work staged owner identity is incomplete");
+        }
+        const resumed = receiptStore.update(flowId, "awaiting_work", (item) => ({
+          ...item,
+          agentId: textId(staged.agentId, "agent"),
+          workRunId: textId(staged.workRunId, "Work Run ID"),
+          workRunPath: relativePath(staged.workRunPath, "Work Run path"),
+          workInputFingerprint,
+          workStagingPath: void 0,
+          lastOperation: "workflow.agent.start",
+          nextAction: "Submit explicit verification evidence with verify.",
+          stage: "awaiting_verification",
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        }));
+        receiptStore.clearStageInput?.(flowId, "awaiting_work");
+        return result(resumed);
+      }
+      if (staged?.workInputFingerprint !== void 0) {
+        if (staged.workInputFingerprint !== workInputFingerprint) {
+          throw new Error("Research-to-Work startWork input changed");
+        }
+        throw new Error("Research-to-Work staged owner identity is incomplete");
+      }
+      if (!awaiting.workInputFingerprint) {
+        receiptStore.update(flowId, "awaiting_work", (item) => ({
+          ...item,
+          workInputFingerprint,
+          lastOperation: "workflow.agent.start.claimed",
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        }));
+      }
       const started = asRecord(await invoke("workflow.agent.start", {
         project: awaiting.projectId,
         agent,
@@ -9284,13 +9342,21 @@ Provenance: ${refs3.join(", ")}`,
         notes: input.notes
       }));
       const workRunId = textId(started.workRunId, "Work Run ID");
+      const agentId = textId(started.agent ?? agent, "agent");
+      const workRunPath2 = relativePath(started.runPath ?? started.path, "Work Run path");
+      const workStagingPath = receiptStore.writeStageInput?.(flowId, "awaiting_work", {
+        workInputFingerprint,
+        agentId,
+        workRunId,
+        workRunPath: workRunPath2
+      });
       const updated = receiptStore.update(flowId, "awaiting_work", (item) => ({
         ...item,
-        agentId: textId(started.agent ?? agent, "agent"),
+        agentId,
         workRunId,
-        workRunPath: relativePath(started.runPath ?? started.path, "Work Run path"),
+        workRunPath: workRunPath2,
         workInputFingerprint,
-        workStagingPath: void 0,
+        workStagingPath,
         lastOperation: "workflow.agent.start",
         nextAction: "Submit explicit verification evidence with verify.",
         stage: "awaiting_verification",
@@ -9299,6 +9365,10 @@ Provenance: ${refs3.join(", ")}`,
       receiptStore.clearStageInput?.(flowId, "awaiting_work");
       return result(updated, { handoff: started });
     } catch (error2) {
+      const staged = receiptStore.readStageInput?.(flowId, "awaiting_work");
+      if (staged?.workInputFingerprint === workInputFingerprint && typeof staged.workRunId === "string") {
+        throw error2;
+      }
       return fail13(flowId, "awaiting_work", error2);
     }
   };
@@ -9306,8 +9376,16 @@ Provenance: ${refs3.join(", ")}`,
     const current = receiptStore.read(flowId);
     if (!current)
       throw new Error(`Research-to-Work receipt not found: ${flowId}`);
-    if (current.stage === "awaiting_promotion")
+    if (current.stage === "awaiting_promotion" || current.stage === "promoted") {
+      const summary = requiredInputText(input.summary, "verification summary");
+      const evidence = explicitEvidence(input.evidence);
+      const knowledge = boundedKnowledge(input.knowledge ? asRecord(input.knowledge) : {});
+      const verificationFingerprint = fingerprintRecoveryValue({ summary, evidence, knowledge });
+      if (!current.verificationFingerprint || current.verificationFingerprint !== verificationFingerprint) {
+        throw new Error("Verification fingerprint is stale");
+      }
       return replay(current);
+    }
     try {
       const awaiting = requireReceipt(flowId, "awaiting_verification");
       const resumeMode = input.resume === true;
@@ -9531,28 +9609,21 @@ Provenance: ${refs3.join(", ")}`,
       }
     };
     await read("source", "source.get", { id: current.sourceId });
-    if (current.question)
-      await read("query", "query.answer", { query: current.question, ...current.querySelection ?? {} });
-    else
-      diagnostics3.push("missing_query_basis");
-    const queryRecord = records.query;
-    if (current.question && isRecord(queryRecord)) {
-      const rawInspectedCitations = citationPaths(queryRecord.citations);
-      const inspectedCitations = boundedCitationPaths(rawInspectedCitations, current.evidencePath);
-      const inspectedFingerprint = explicitQueryFingerprint(queryRecord);
-      const fallbackFingerprint = queryFingerprint(queryRecord, current.question, inspectedCitations, current.querySelection);
-      if (inspectedFingerprint) {
-        if (current.queryFingerprint && inspectedFingerprint !== current.queryFingerprint)
-          diagnostics3.push("stale_query_fingerprint");
-      } else if (current.queryFingerprint && fallbackFingerprint !== current.queryFingerprint) {
-        diagnostics3.push("stale_query_fingerprint");
-      } else if (!current.queryFingerprint) {
+    if (current.question) {
+      const inspectedCitations = boundedCitationPaths(current.citations, current.evidencePath);
+      const queryRecord = {
+        query: current.question,
+        trace: current.queryFingerprint ? { fingerprint: current.queryFingerprint } : {},
+        citations: inspectedCitations.map((path4) => ({ path: path4 }))
+      };
+      records.query = queryRecord;
+      if (!current.queryFingerprint)
         diagnostics3.push("missing_query_trace");
-      }
       const expectedBasis = current.citationBasisFingerprint ?? citationBasisFingerprint(current.citations);
       if (citationBasisFingerprint(inspectedCitations) !== expectedBasis)
         diagnostics3.push("stale_citation_basis");
-    }
+    } else
+      diagnostics3.push("missing_query_basis");
     if (current.ingestRunId)
       await read("ingest", "source.ingest.inspect", { runId: current.ingestRunId });
     if (current.evidencePath)
@@ -9777,11 +9848,16 @@ function fingerprintResearchToWorkInput(input) {
 }
 function boundedDiagnostic(error2) {
   const message = error2 instanceof Error ? error2.message : String(error2);
-  const redacted = redactAbsolutePaths(message).replace(/(\b(?:token|secret|password|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+)/giu, "$1[REDACTED]");
+  const redacted = redactDiagnosticSecrets(redactAbsolutePaths(message));
   return redacted.slice(0, MAX_FIELD_LENGTH) || "Research-to-Work operation failed";
 }
+function redactDiagnosticSecrets(value) {
+  const assignmentKey = "(?:[A-Za-z0-9][A-Za-z0-9_.-]*[_-])?(?:token|secret|password|passwd|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key|jwt)(?:[A-Za-z0-9_.-]*)";
+  const schemesRedacted = value.replace(/\b(?:bearer|basic)\s+[^\s,;)}\]]+/giu, (match2) => `${match2.split(/\s+/u)[0]} [REDACTED]`);
+  const redactedAssignments = schemesRedacted.replace(new RegExp(`(["']?${assignmentKey}["']?\\s*[=:]\\s*)(?:"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^\\s,;)}\\]]+)`, "giu"), "$1[REDACTED]");
+  return redactedAssignments.replace(/(^|[^\p{L}\p{N}_-])(eyJ[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{0,512}\.[A-Za-z0-9_-]{0,1024})(?=$|[^\p{L}\p{N}_-])/gu, "$1[REDACTED]");
+}
 function atomicJson(path4, value) {
-  mkdirSync(dirname(path4), { recursive: true });
   const temporary = `${path4}.${process.pid}.${randomUUID()}.tmp`;
   writeFileSync(temporary, `${JSON.stringify(value, null, 2)}
 `, "utf8");
@@ -70316,7 +70392,8 @@ async function createCliRuntime(optionsOrVaultPath, environment = process.env) {
       environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment)
     });
     const compileRunPort = new LegacyCompileRunAdapter(compileTrigger, { vaultPath: vaultPath2 });
-    await compileRunPort.recover();
+    if (!options.readOnly)
+      await compileRunPort.recover();
     compileTrigger.setRunScheduler(compileRunPort);
     agentExecution = new PythonEvaluateRunner({
       vaultPath: vaultPath2,
@@ -70325,7 +70402,8 @@ async function createCliRuntime(optionsOrVaultPath, environment = process.env) {
       environmentResolver: () => resolveAgentModelProcessEnvironment(settingsService, runtimeEnvironment)
     });
     const agentRunnerPort = new LegacyAgentRunnerAdapter(agentExecution, { vaultPath: vaultPath2 });
-    await agentRunnerPort.recover();
+    if (!options.readOnly)
+      await agentRunnerPort.recover();
     vault = new FsTransport(vaultPath2);
     const config2 = {
       vault_path: vaultPath2,
@@ -70496,13 +70574,15 @@ function safeCliError(error2, environment = process.env) {
 }
 function redactCliErrorText(message, environment) {
   let redacted = message;
-  const credentialNamePattern = "(?:token|secret|password|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key)";
+  const credentialNamePattern = "(?:token|secret|password|passwd|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key|jwt)";
   const credentialName = new RegExp(credentialNamePattern, "iu");
   const secretValues = Object.entries(environment).filter(([name, value]) => credentialName.test(name) && Boolean(value)).map(([, value]) => value).filter((value, index, values) => values.indexOf(value) === index);
   for (const value of secretValues)
     redacted = redacted.split(value).join("[REDACTED]");
-  const credentialAssignment = new RegExp(`(\\b(?:[A-Za-z][A-Za-z0-9_.-]*)?${credentialNamePattern}[A-Za-z0-9_.-]*\\s*[=:]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,;)}\\]]+)`, "giu");
+  const credentialAssignment = new RegExp(`(["']?(?:[A-Za-z0-9][A-Za-z0-9_.-]*[_-])?${credentialNamePattern}[A-Za-z0-9_.-]*["']?\\s*[=:]\\s*)(?:"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^\\s,;)}\\]]+)`, "giu");
+  redacted = redacted.replace(/\b(?:bearer|basic)\s+[^\s,;)}\]]+/giu, (match2) => `${match2.split(/\s+/u)[0]} [REDACTED]`);
   redacted = redacted.replace(credentialAssignment, "$1[REDACTED]");
+  redacted = redacted.replace(/(^|[^\p{L}\p{N}_-])(eyJ[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{0,512}\.[A-Za-z0-9_-]{0,1024})(?=$|[^\p{L}\p{N}_-])/gu, "$1[REDACTED]");
   redacted = redacted.replace(/\bfile:\/\/[^\n"'`,;)}\]]+/giu, "file://[redacted-path]");
   redacted = redacted.replace(/\b[A-Za-z]:[\\/][^\n"'`,;)}\]]+/gu, "[redacted-path]");
   redacted = redacted.replace(/(^|[\s("'=])\\\\[^\n"'`,;)}\]]+/gu, "$1[redacted-path]");
@@ -70516,6 +70596,7 @@ async function executeResearchToWork(args, options = {}) {
   const createRuntime = options.createRuntime ?? ((runtimeOptions) => createCliRuntime(runtimeOptions));
   const runtime = await createRuntime({
     vaultPath: args.vaultPath,
+    ...args.command === "inspect" ? { readOnly: true } : {},
     ...options.environment ? { environment: options.environment } : {},
     ...options.trustedAuth ? { trustedAuth: options.trustedAuth } : {}
   });

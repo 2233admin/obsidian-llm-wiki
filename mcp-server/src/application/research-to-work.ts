@@ -873,6 +873,9 @@ function assertSourceDescriptor(
   source: Record<string, unknown>,
   inputType: 'url' | 'vaultPath',
 ): void {
+  if (source.id !== undefined && (typeof source.id !== 'string' || source.id.trim() !== canonicalSourceId)) {
+    throw new Error('Research-to-Work source descriptor id conflicts with source ID');
+  }
   if (source.inputType !== undefined && (typeof source.inputType !== 'string' || source.inputType.trim() !== inputType)) {
     throw new Error('Research-to-Work source descriptor inputType conflicts with source ID');
   }
@@ -890,7 +893,11 @@ function assertSourceDescriptor(
   }
   if (inputType === 'vaultPath') {
     const normalizedDescriptor = normalizeVaultPath(descriptorInput);
-    if (canonicalSourceId.includes('/') && normalizedDescriptor !== normalizeVaultPath(canonicalSourceId)) {
+    const canonicalLooksLikeVaultPath = canonicalSourceId.includes('/') || /\.[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(canonicalSourceId);
+    if (!canonicalLooksLikeVaultPath && source.id === undefined) {
+      throw new Error('Research-to-Work opaque source descriptor requires matching source id');
+    }
+    if (canonicalLooksLikeVaultPath && normalizedDescriptor !== normalizeVaultPath(canonicalSourceId)) {
       throw new Error('Research-to-Work source descriptor input conflicts with source ID');
     }
   }
@@ -1242,7 +1249,10 @@ export function createResearchToWorkCoordinator(
       nextAction,
     });
     if (current.stage === 'awaiting_work') {
-      if (current.decisionFingerprint && current.decisionFingerprint !== decisionFingerprint) throw new Error('Decision replay input changed');
+      if (!current.decisionFingerprint || !current.decisionPath || !current.workItemId) {
+        throw new Error('Decision identity is incomplete; owner effects cannot be reconciled');
+      }
+      if (current.decisionFingerprint !== decisionFingerprint) throw new Error('Decision replay input changed');
       return replay(current);
     }
     if (current.decisionPath) {
@@ -1354,9 +1364,15 @@ export function createResearchToWorkCoordinator(
       if (current.workInputFingerprint !== workInputFingerprint) throw new Error('Research-to-Work startWork input changed');
       return replay(current);
     }
+    if (current.stage === 'awaiting_work' && current.workInputFingerprint && current.workInputFingerprint !== workInputFingerprint) {
+      throw new Error('Research-to-Work startWork input changed');
+    }
     try {
       const awaiting = requireReceipt(flowId, 'awaiting_work');
       if (!awaiting.workItemId) throw new Error('Research-to-Work Work Item identity is missing');
+      if (awaiting.workInputFingerprint && awaiting.workInputFingerprint !== workInputFingerprint) {
+        throw new Error('Research-to-Work startWork input changed');
+      }
       const slug = awaiting.workItemId.split('/').at(-1)!;
       const issue = asRecord(await invoke('project.issue.get', { project: awaiting.projectId, slug }));
       const issueView = asRecord(issue.issue ?? issue);
@@ -1364,6 +1380,48 @@ export function createResearchToWorkCoordinator(
       if (issueView.projectId !== undefined && issueView.projectId !== awaiting.projectId) throw new Error('Work Item does not belong to the Project');
       if (issueIdentity !== undefined && issueIdentity !== awaiting.workItemId) throw new Error('Work Item identity does not belong to the Project');
       const agent = textId(input.agent ?? 'agent', 'agent');
+      const staged = receiptStore.readStageInput?.(flowId, 'awaiting_work');
+      const stagedOwnerFields = staged && [
+        staged.workRunId,
+        staged.agentId,
+        staged.workRunPath,
+      ].some((value) => value !== undefined);
+      if (stagedOwnerFields) {
+        if (staged.workInputFingerprint !== workInputFingerprint) {
+          throw new Error('Research-to-Work startWork input changed');
+        }
+        if (typeof staged.workRunId !== 'string' || typeof staged.agentId !== 'string' || typeof staged.workRunPath !== 'string') {
+          throw new Error('Research-to-Work staged owner identity is incomplete');
+        }
+        const resumed = receiptStore.update(flowId, 'awaiting_work', (item) => ({
+          ...item,
+          agentId: textId(staged.agentId, 'agent'),
+          workRunId: textId(staged.workRunId, 'Work Run ID'),
+          workRunPath: relativePath(staged.workRunPath, 'Work Run path'),
+          workInputFingerprint,
+          workStagingPath: undefined,
+          lastOperation: 'workflow.agent.start',
+          nextAction: 'Submit explicit verification evidence with verify.',
+          stage: 'awaiting_verification',
+          updatedAt: new Date().toISOString(),
+        }));
+        receiptStore.clearStageInput?.(flowId, 'awaiting_work');
+        return result(resumed);
+      }
+      if (staged?.workInputFingerprint !== undefined) {
+        if (staged.workInputFingerprint !== workInputFingerprint) {
+          throw new Error('Research-to-Work startWork input changed');
+        }
+        throw new Error('Research-to-Work staged owner identity is incomplete');
+      }
+      if (!awaiting.workInputFingerprint) {
+        receiptStore.update(flowId, 'awaiting_work', (item) => ({
+          ...item,
+          workInputFingerprint,
+          lastOperation: 'workflow.agent.start.claimed',
+          updatedAt: new Date().toISOString(),
+        }));
+      }
       const started = asRecord(await invoke('workflow.agent.start', {
         project: awaiting.projectId,
         agent,
@@ -1378,13 +1436,21 @@ export function createResearchToWorkCoordinator(
         notes: input.notes,
       }));
       const workRunId = textId(started.workRunId, 'Work Run ID');
+      const agentId = textId(started.agent ?? agent, 'agent');
+      const workRunPath = relativePath(started.runPath ?? started.path, 'Work Run path');
+      const workStagingPath = receiptStore.writeStageInput?.(flowId, 'awaiting_work', {
+        workInputFingerprint,
+        agentId,
+        workRunId,
+        workRunPath,
+      });
       const updated = receiptStore.update(flowId, 'awaiting_work', (item) => ({
         ...item,
-        agentId: textId(started.agent ?? agent, 'agent'),
+        agentId,
         workRunId,
-        workRunPath: relativePath(started.runPath ?? started.path, 'Work Run path'),
+        workRunPath,
         workInputFingerprint,
-        workStagingPath: undefined,
+        workStagingPath,
         lastOperation: 'workflow.agent.start',
         nextAction: 'Submit explicit verification evidence with verify.',
         stage: 'awaiting_verification',
@@ -1393,6 +1459,10 @@ export function createResearchToWorkCoordinator(
       receiptStore.clearStageInput?.(flowId, 'awaiting_work');
       return result(updated, { handoff: started });
     } catch (error) {
+      const staged = receiptStore.readStageInput?.(flowId, 'awaiting_work');
+      if (staged?.workInputFingerprint === workInputFingerprint && typeof staged.workRunId === 'string') {
+        throw error;
+      }
       return fail(flowId, 'awaiting_work', error);
     }
   };
@@ -1400,7 +1470,16 @@ export function createResearchToWorkCoordinator(
   const verify = async (flowId: string, input: ResearchToWorkVerificationInput): Promise<ResearchToWorkResult> => {
     const current = receiptStore.read(flowId);
     if (!current) throw new Error(`Research-to-Work receipt not found: ${flowId}`);
-    if (current.stage === 'awaiting_promotion') return replay(current);
+    if (current.stage === 'awaiting_promotion' || current.stage === 'promoted') {
+      const summary = requiredInputText(input.summary, 'verification summary');
+      const evidence = explicitEvidence(input.evidence);
+      const knowledge = boundedKnowledge(input.knowledge ? asRecord(input.knowledge) : {});
+      const verificationFingerprint = fingerprintRecoveryValue({ summary, evidence, knowledge });
+      if (!current.verificationFingerprint || current.verificationFingerprint !== verificationFingerprint) {
+        throw new Error('Verification fingerprint is stale');
+      }
+      return replay(current);
+    }
     try {
       const awaiting = requireReceipt(flowId, 'awaiting_verification');
       const resumeMode = input.resume === true;
@@ -1623,24 +1702,18 @@ export function createResearchToWorkCoordinator(
       }
     };
     await read('source', 'source.get', { id: current.sourceId });
-    if (current.question) await read('query', 'query.answer', { query: current.question, ...(current.querySelection ?? {}) });
-    else diagnostics.push('missing_query_basis');
-    const queryRecord = records.query;
-    if (current.question && isRecord(queryRecord)) {
-      const rawInspectedCitations = citationPaths(queryRecord.citations);
-      const inspectedCitations = boundedCitationPaths(rawInspectedCitations, current.evidencePath);
-      const inspectedFingerprint = explicitQueryFingerprint(queryRecord);
-      const fallbackFingerprint = queryFingerprint(queryRecord, current.question, inspectedCitations, current.querySelection);
-      if (inspectedFingerprint) {
-        if (current.queryFingerprint && inspectedFingerprint !== current.queryFingerprint) diagnostics.push('stale_query_fingerprint');
-      } else if (current.queryFingerprint && fallbackFingerprint !== current.queryFingerprint) {
-        diagnostics.push('stale_query_fingerprint');
-      } else if (!current.queryFingerprint) {
-        diagnostics.push('missing_query_trace');
-      }
+    if (current.question) {
+      const inspectedCitations = boundedCitationPaths(current.citations, current.evidencePath);
+      const queryRecord: Record<string, unknown> = {
+        query: current.question,
+        trace: current.queryFingerprint ? { fingerprint: current.queryFingerprint } : {},
+        citations: inspectedCitations.map((path) => ({ path })),
+      };
+      records.query = queryRecord;
+      if (!current.queryFingerprint) diagnostics.push('missing_query_trace');
       const expectedBasis = current.citationBasisFingerprint ?? citationBasisFingerprint(current.citations);
       if (citationBasisFingerprint(inspectedCitations) !== expectedBasis) diagnostics.push('stale_citation_basis');
-    }
+    } else diagnostics.push('missing_query_basis');
     if (current.ingestRunId) await read('ingest', 'source.ingest.inspect', { runId: current.ingestRunId });
     if (current.evidencePath) await read('evidence', 'vault.read', { path: current.evidencePath });
     if (current.decisionPath) await read('decision', 'conversation.decision.get', { path: current.decisionPath });
@@ -1867,14 +1940,25 @@ function fingerprintResearchToWorkInput(input: ResearchToWorkStartInput): string
 }
 function boundedDiagnostic(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  const redacted = redactAbsolutePaths(message).replace(
-    /(\b(?:token|secret|password|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+)/giu,
-    '$1[REDACTED]',
-  );
+  const redacted = redactDiagnosticSecrets(redactAbsolutePaths(message));
   return redacted.slice(0, MAX_FIELD_LENGTH) || 'Research-to-Work operation failed';
 }
+function redactDiagnosticSecrets(value: string): string {
+  const assignmentKey = '(?:[A-Za-z0-9][A-Za-z0-9_.-]*[_-])?(?:token|secret|password|passwd|api[_-]?key|authorization|bearer|credential|private[_-]?key|access[_-]?key|jwt)(?:[A-Za-z0-9_.-]*)';
+  const schemesRedacted = value.replace(
+    /\b(?:bearer|basic)\s+[^\s,;)}\]]+/giu,
+    (match) => `${match.split(/\s+/u)[0]} [REDACTED]`,
+  );
+  const redactedAssignments = schemesRedacted.replace(
+    new RegExp(`(["']?${assignmentKey}["']?\\s*[=:]\\s*)(?:"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^\\s,;)}\\]]+)`, 'giu'),
+    '$1[REDACTED]',
+  );
+  return redactedAssignments.replace(
+    /(^|[^\p{L}\p{N}_-])(eyJ[A-Za-z0-9_-]{1,512}\.[A-Za-z0-9_-]{0,512}\.[A-Za-z0-9_-]{0,1024})(?=$|[^\p{L}\p{N}_-])/gu,
+    '$1[REDACTED]',
+  );
+}
 function atomicJson(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
   writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
   try {
