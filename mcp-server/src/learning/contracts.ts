@@ -140,6 +140,42 @@ export interface LearningContextResult {
   contextFingerprint: string;
   receipt: LearningReceiptReference;
 }
+export interface LearningEvidenceAnchor {
+  locator: string;
+  anchor: string;
+}
+
+export interface LearningSourceReceipt {
+  receiptId: string;
+  sourceId: string;
+  sourceFingerprint: string;
+  anchors: readonly LearningEvidenceAnchor[];
+}
+
+export interface LearningEvidenceCitation {
+  citationId: string;
+  sourceReceiptId: string;
+  locator: string;
+  quote?: string;
+}
+
+export interface LearningQueryReceipt {
+  receiptId: string;
+  requestFingerprint: string;
+  sourceReceiptIds: readonly string[];
+  citationIds: readonly string[];
+  fingerprint: string;
+}
+
+export interface LearningEvidenceSnapshot {
+  snapshotId: string;
+  contextFingerprint: string;
+  sourceReceipts: readonly LearningSourceReceipt[];
+  queryReceipt: LearningQueryReceipt;
+  citations: readonly LearningEvidenceCitation[];
+  capturedAt: string;
+  fingerprint: string;
+}
 
 export interface LearningContextGateway {
   compile(request: LearningContextRequest): Promise<LearningContextResult>;
@@ -153,14 +189,53 @@ export interface LearningQueryRequest {
 
 export interface LearningQueryResult {
   answer: string;
-  citations: readonly LearningReceiptReference[];
-  receipt: LearningReceiptReference;
+  sourceReceipts: readonly LearningSourceReceipt[];
+  citations: readonly LearningEvidenceCitation[];
+  receipt: LearningQueryReceipt;
 }
 
 export interface LearningQueryGateway {
   answer(request: LearningQueryRequest): Promise<LearningQueryResult>;
 }
 
+export interface LearningEvidencePreparationInput {
+  context: LearningContextRequest;
+  query: string;
+  snapshotId: string;
+  capturedAt: string;
+}
+
+export interface LearningEvidencePreparationResult {
+  context: LearningContextResult;
+  snapshot: LearningEvidenceSnapshot;
+}
+export interface LearningPrimaryTurnInput<TArtifact = unknown> {
+  idempotencyKey: string;
+  request: Readonly<Record<string, unknown>>;
+  context: LearningContextRequest;
+  query: string;
+  snapshotId: string;
+  capturedAt: string;
+  modelRequest: (prepared: LearningEvidencePreparationResult) => ModelInvocationRequest;
+  persistArtifact: (input: { model: ModelInvocationResult; evidence: LearningEvidenceSnapshot }) => Promise<{ value: TArtifact; receiptRefs: readonly LearningReceiptReference[] }>;
+  recoverModel?: (reference: LearningReceiptReference) => Promise<ModelInvocationResult>;
+  recoverArtifact?: (reference: LearningReceiptReference) => Promise<TArtifact>;
+  appendThread: (input: { artifact: LearningReceiptReference; expectedRevision: number }) => Promise<{ receiptRefs: readonly LearningReceiptReference[] }>;
+  recordUsage: (input: { model: ModelInvocationResult; artifact: LearningReceiptReference }) => Promise<{ receiptRefs: readonly LearningReceiptReference[] }>;
+}
+
+export interface LearningPrimaryTurnResult<TArtifact = unknown> {
+  status: "succeeded" | "failed" | "unverifiable";
+  replayed: boolean;
+  workflow: LearningWorkflowReceipt;
+  evidence?: LearningEvidenceSnapshot;
+  model?: ModelInvocationResult;
+  artifact?: TArtifact;
+  artifactReference?: LearningReceiptReference;
+  threadReferences: readonly LearningReceiptReference[];
+  usageReferences: readonly LearningReceiptReference[];
+  reason?: string;
+}
 export interface LearningAgentDomainGateway {
   appendArtifactReference(input: {
     threadId: string;
@@ -297,6 +372,55 @@ function makeReceipt(input: LearningWorkflowStartInput, now: string): LearningWo
   return receipt;
 }
 
+export function validateEvidenceSnapshot(snapshot: LearningEvidenceSnapshot, expectedContextFingerprint?: string): void {
+  if (expectedContextFingerprint !== undefined && snapshot.contextFingerprint !== expectedContextFingerprint) {
+    throw new LearningReceiptError("CONFLICT", "Evidence Snapshot context fingerprint is stale");
+  }
+  validateFingerprint(snapshot.fingerprint, "evidence snapshot fingerprint");
+  if (!snapshot.snapshotId || !snapshot.contextFingerprint || !Array.isArray(snapshot.sourceReceipts) || !Array.isArray(snapshot.citations)) {
+    throw new LearningReceiptError("CORRUPT", "Evidence Snapshot is invalid");
+  }
+  const sourceIds = new Set<string>();
+  const sourceReceiptIds = new Set<string>();
+  for (const source of snapshot.sourceReceipts as readonly LearningSourceReceipt[]) {
+    if (!source.receiptId || !source.sourceId || sourceIds.has(source.sourceId) || sourceReceiptIds.has(source.receiptId) || !Array.isArray(source.anchors) || source.anchors.length === 0) {
+      throw new LearningReceiptError("CORRUPT", "Evidence Snapshot source identity is invalid");
+    }
+    validateFingerprint(source.sourceFingerprint, "source receipt fingerprint");
+    sourceIds.add(source.sourceId);
+    sourceReceiptIds.add(source.receiptId);
+    for (const anchor of source.anchors) {
+      if (!anchor.anchor || !anchor.locator) throw new LearningReceiptError("CORRUPT", "Evidence Snapshot anchor is invalid");
+    }
+  }
+  const query = snapshot.queryReceipt;
+  if (!query || !query.receiptId || !Array.isArray(query.sourceReceiptIds) || !Array.isArray(query.citationIds)) {
+    throw new LearningReceiptError("CORRUPT", "Query receipt is invalid");
+  }
+  validateFingerprint(query.requestFingerprint, "query receipt requestFingerprint");
+  validateFingerprint(query.fingerprint, "query receipt fingerprint");
+  const { fingerprint: ignoredQueryFingerprint, ...queryMaterial } = query;
+  if (stableDigest(queryMaterial) !== query.fingerprint) throw new LearningReceiptError("CORRUPT", "Query receipt fingerprint mismatch");
+  if (query.sourceReceiptIds.length !== sourceReceiptIds.size || query.sourceReceiptIds.some((id) => !sourceReceiptIds.has(id))) {
+    throw new LearningReceiptError("CORRUPT", "Query receipt source identities do not match the Evidence Snapshot");
+  }
+  const citationIds = new Set<string>();
+  for (const citation of snapshot.citations) {
+    if (!citation.citationId || citationIds.has(citation.citationId) || !sourceReceiptIds.has(citation.sourceReceiptId) || !citation.locator) {
+      throw new LearningReceiptError("CORRUPT", "Evidence Snapshot citation is invalid");
+    }
+    const source = snapshot.sourceReceipts.find((item) => item.receiptId === citation.sourceReceiptId);
+    if (!source?.anchors.some((anchor: LearningEvidenceAnchor) => anchor.locator === citation.locator)) {
+      throw new LearningReceiptError("CORRUPT", "Evidence Snapshot citation locator is not owned by its source");
+    }
+    citationIds.add(citation.citationId);
+  }
+  if (query.citationIds.length !== citationIds.size || query.citationIds.some((id) => !citationIds.has(id))) {
+    throw new LearningReceiptError("CORRUPT", "Query receipt citations do not match the Evidence Snapshot");
+  }
+  const { fingerprint: ignoredSnapshotFingerprint, ...snapshotMaterial } = snapshot;
+  if (stableDigest(snapshotMaterial) !== snapshot.fingerprint) throw new LearningReceiptError("CORRUPT", "Evidence Snapshot fingerprint mismatch");
+}
 function replayReceipt(receipt: LearningWorkflowReceipt, now: string): LearningWorkflowReceipt {
   const { fingerprint: ignored, ...base } = receipt;
   const nextBase: Omit<LearningWorkflowReceipt, "fingerprint"> = {
@@ -502,6 +626,136 @@ export class LearningService {
     now?: string,
   ): Promise<LearningWorkflowReceipt> {
     return this.workflows.update(idempotencyKey, expectedRevision, patch, now);
+  }
+  async prepareEvidence(input: LearningEvidencePreparationInput): Promise<LearningEvidencePreparationResult> {
+    const context = await this.dependencies.context.compile(input.context);
+    const query = await this.dependencies.query.answer({
+      projectId: input.context.projectId,
+      query: input.query,
+      contextFingerprint: context.contextFingerprint,
+    });
+    const material: Omit<LearningEvidenceSnapshot, "fingerprint"> = {
+      snapshotId: input.snapshotId,
+      contextFingerprint: context.contextFingerprint,
+      sourceReceipts: query.sourceReceipts,
+      queryReceipt: query.receipt,
+      citations: query.citations,
+      capturedAt: input.capturedAt,
+    };
+    const snapshot = { ...material, fingerprint: stableDigest(material) };
+    validateEvidenceSnapshot(snapshot, context.contextFingerprint);
+    return { context, snapshot };
+  }
+
+  async runPrimaryTurn<TArtifact = unknown>(input: LearningPrimaryTurnInput<TArtifact>): Promise<LearningPrimaryTurnResult<TArtifact>> {
+    const started = await this.beginWorkflow({
+      kind: "primary-turn",
+      idempotencyKey: input.idempotencyKey,
+      request: input.request,
+      initialSteps: [
+        { name: "context", status: "pending", receiptRefs: [] },
+        { name: "evidence", status: "pending", receiptRefs: [] },
+        { name: "model", status: "pending", receiptRefs: [] },
+        { name: "artifact", status: "pending", receiptRefs: [] },
+        { name: "thread", status: "pending", receiptRefs: [] },
+        { name: "usage", status: "pending", receiptRefs: [] },
+      ],
+    });
+    let workflow = started.receipt;
+    const referencesFor = (name: string): readonly LearningReceiptReference[] => workflow.steps.find((step) => step.name === name)?.receiptRefs ?? [];
+    const artifactReference = (): LearningReceiptReference | undefined => referencesFor("artifact").find((reference) => reference.type === "artifact");
+    const replayResult = async (): Promise<LearningPrimaryTurnResult<TArtifact>> => {
+      const reference = artifactReference();
+      if (!reference || !input.recoverArtifact) throw new LearningReceiptError("CORRUPT", "Completed primary turn has no recoverable artifact");
+      return {
+        status: "succeeded",
+        replayed: true,
+        workflow,
+        artifact: await input.recoverArtifact(reference),
+        artifactReference: reference,
+        threadReferences: referencesFor("thread"),
+        usageReferences: referencesFor("usage"),
+      };
+    };
+    if (started.replayed && workflow.status === "completed") return replayResult();
+
+    try {
+      const prepared = await this.prepareEvidence({
+        context: input.context,
+        query: input.query,
+        snapshotId: input.snapshotId,
+        capturedAt: input.capturedAt,
+      });
+      workflow = await this.updateWorkflow(workflow.idempotencyKey, workflow.revision, {
+        status: "running",
+        steps: workflow.steps.map((step) => {
+          if (step.name === "context") return { ...step, status: "completed", receiptRefs: [prepared.context.receipt] };
+          if (step.name === "evidence") return { ...step, status: "completed", receiptRefs: [{ type: "evidence", id: prepared.snapshot.snapshotId, fingerprint: prepared.snapshot.fingerprint }] };
+          return step;
+        }),
+      });
+      const modelStep = await this.executeWorkflowStep(workflow.idempotencyKey, workflow.revision, "model", async () => {
+        const model = await this.invokeModel(input.modelRequest(prepared));
+        if (model.receipt.status !== "succeeded" || !model.outputText) throw new LearningReceiptError("INVALID_INPUT", "Model did not produce a successful primary turn");
+        return { value: model, receiptRefs: [{ type: "model", id: model.receipt.invocationId, fingerprint: model.receipt.requestFingerprint }] };
+      });
+      workflow = modelStep.receipt;
+      const model = modelStep.value ?? (modelStep.replayed && input.recoverModel && referencesFor("model")[0] ? await input.recoverModel(referencesFor("model")[0] as LearningReceiptReference) : undefined);
+      if (!model) throw new LearningReceiptError("CONFLICT", "Primary turn model result is unavailable during recovery");
+
+      const artifactStep = await this.executeWorkflowStep(workflow.idempotencyKey, workflow.revision, "artifact", () => input.persistArtifact({ model, evidence: prepared.snapshot }));
+      workflow = artifactStep.receipt;
+      const artifact = artifactStep.value ?? (artifactStep.replayed && input.recoverArtifact && referencesFor("artifact")[0] ? await input.recoverArtifact(referencesFor("artifact")[0] as LearningReceiptReference) : undefined);
+      if (!artifact) throw new LearningReceiptError("CONFLICT", "Primary turn artifact is unavailable during recovery");
+      const reference = artifactStep.receipt.steps.find((step) => step.name === "artifact")?.receiptRefs.find((item) => item.type === "artifact");
+      if (!reference) throw new LearningReceiptError("CORRUPT", "Primary turn artifact reference is missing");
+
+      const threadStep = await this.executeWorkflowStep(workflow.idempotencyKey, workflow.revision, "thread", async () => ({ ...(await input.appendThread({ artifact: reference, expectedRevision: workflow.revision })), value: undefined }));
+      workflow = threadStep.receipt;
+      const usageStep = await this.executeWorkflowStep(workflow.idempotencyKey, workflow.revision, "usage", async () => ({ ...(await input.recordUsage({ model, artifact: reference })), value: undefined }));
+      workflow = await this.updateWorkflow(workflow.idempotencyKey, usageStep.receipt.revision, { status: "completed" });
+      return {
+        status: "succeeded",
+        replayed: started.replayed || modelStep.replayed || artifactStep.replayed || threadStep.replayed || usageStep.replayed,
+        workflow,
+        evidence: prepared.snapshot,
+        model,
+        artifact,
+        artifactReference: reference,
+        threadReferences: workflow.steps.find((step) => step.name === "thread")?.receiptRefs ?? [],
+        usageReferences: workflow.steps.find((step) => step.name === "usage")?.receiptRefs ?? [],
+      };
+    } catch (error) {
+      const latest = await this.readWorkflow(input.idempotencyKey);
+      workflow = latest ?? workflow;
+      if (workflow.status === "running") {
+        try {
+          workflow = await this.updateWorkflow(workflow.idempotencyKey, workflow.revision, { status: "failed" });
+        } catch {
+          workflow = (await this.readWorkflow(input.idempotencyKey)) ?? workflow;
+        }
+      }
+      return {
+        status: error instanceof LearningReceiptError && (error.code === "CORRUPT" || error.code === "CONFLICT") ? "unverifiable" : "failed",
+        replayed: started.replayed,
+        workflow,
+        evidence: undefined,
+        threadReferences: referencesFor("thread"),
+        usageReferences: referencesFor("usage"),
+        reason: error instanceof Error ? error.message : "primary learning turn failed",
+      };
+    }
+  }
+  async appendArtifactReference(input: {
+    threadId: string;
+    artifact: LearningReceiptReference;
+    expectedRevision: number;
+  }): Promise<{ threadRevision: number; receipt: LearningReceiptReference }> {
+    return this.dependencies.agentDomain.appendArtifactReference(input);
+  }
+
+  async recordUsage(event: UsageEvent): Promise<{ receipt: LearningReceiptReference }> {
+    return this.dependencies.usage.record(event);
   }
 
   async invokeModel(request: ModelInvocationRequest): Promise<ModelInvocationResult> {
