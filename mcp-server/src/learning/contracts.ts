@@ -145,7 +145,23 @@ export interface LearningContextGateway {
   compile(request: LearningContextRequest): Promise<LearningContextResult>;
 }
 
-export interface LearningThreadGateway {
+export interface LearningQueryRequest {
+  projectId: string;
+  query: string;
+  contextFingerprint: string;
+}
+
+export interface LearningQueryResult {
+  answer: string;
+  citations: readonly LearningReceiptReference[];
+  receipt: LearningReceiptReference;
+}
+
+export interface LearningQueryGateway {
+  answer(request: LearningQueryRequest): Promise<LearningQueryResult>;
+}
+
+export interface LearningAgentDomainGateway {
   appendArtifactReference(input: {
     threadId: string;
     artifact: LearningReceiptReference;
@@ -176,7 +192,8 @@ export interface LearningModelGateway {
 
 export interface LearningServiceDependencies {
   context: LearningContextGateway;
-  thread: LearningThreadGateway;
+  query: LearningQueryGateway;
+  agentDomain: LearningAgentDomainGateway;
   usage: LearningUsageGateway;
   projectMemory: LearningProjectMemoryGateway;
   drafts: LearningDraftGateway;

@@ -19,7 +19,8 @@ import {
 function dependencies(): LearningServiceDependencies {
   return {
     context: { compile: async () => ({ envelope: {}, contextFingerprint: "sha256:" + "1".repeat(64), receipt: { type: "context", id: "context/1" } }) },
-    thread: { appendArtifactReference: async () => ({ threadRevision: 2, receipt: { type: "thread", id: "thread/1" } }) },
+    query: { answer: async () => ({ answer: "", citations: [], receipt: { type: "evidence", id: "evidence/1" } }) },
+    agentDomain: { appendArtifactReference: async () => ({ threadRevision: 2, receipt: { type: "thread", id: "thread/1" } }) },
     usage: { record: async () => ({ receipt: { type: "usage", id: "usage/1" } }) },
     projectMemory: { read: async () => ({}) },
     drafts: { create: async () => ({ draft: { type: "writeback", id: "draft/1" } }) },
