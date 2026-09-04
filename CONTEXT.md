@@ -58,6 +58,28 @@ _Avoid_: ingest run, import, capture
 **MCP Runtime Boundary**: The boundary between reusable MCP protocol/runtime plumbing and LLM Wiki's domain operations. LLM Wiki should prefer official SDKs or mature MCP frameworks for transport, tool registration, schema handling, and response formatting, while keeping Source, Ingest, Memory, Project, Query, and Vault behavior in its own domain layer.
 _Avoid_: hand-rolled MCP server, protocol plumbing as product logic
 
+## Socrates Learning
+
+**Learning Session**: An evidence-bound interaction between a learner and tutor. It records the exact Project, Profile, Binding, Thread, and Context Revision used for the session.
+_Avoid_: chat session, unscoped conversation, durable knowledge
+
+**Primary Turn Artifact**: An immutable, evidence-bound record of one primary tutor turn. The Thread stores a reference to the artifact rather than becoming the artifact body.
+_Avoid_: thread message, model output, mutable transcript
+
+**Evidence Snapshot**: A frozen set of typed Source and Query receipts plus citations used by one primary turn or Deep Probe.
+_Avoid_: prompt text, uncited context, mutable search result
+
+**Deep Probe**: A bounded asynchronous follow-up generation against immutable Evidence Snapshots.
+_Avoid_: unbounded autonomous research, live context refresh, background chat
+
+**Question Pool**: A session-scoped set of validated Deep Probe questions with a cursor, expiry policy, and explicit question state transitions.
+_Avoid_: model suggestions, unbounded backlog, prompt scratchpad
+
+**Learning Workflow Receipt**: A durable record of request identity, step status, receipt references, recovery cursor, and replay outcome for a learning operation.
+_Avoid_: log line, prompt trace, transient status
+
+**Governed Learning Writeback**: An artifact-derived learning claim that progresses through draft, review, approval, and promotion. It must never write directly to trusted truth.
+_Avoid_: automatic truth, direct memory mutation, unreviewed promotion
 **Partial Ingest**: An Ingest Run that produced useful Captures, Derivatives, Source metadata, or errors but did not reach an indexed Knowledge Item. Partial Ingests should be resumable or explain why manual action is required.
 _Avoid_: failure, success, skipped import
 
