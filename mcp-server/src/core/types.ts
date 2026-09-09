@@ -57,8 +57,8 @@ export type OperationNamespace =
   | 'consult'
   | 'delegation'
   | 'visual'
-  | 'problem';
-
+  | 'problem'
+  | 'learning';
 export type OperationWriteTrigger = 'dryRunFalse' | 'always';
 
 export type WriteEffect =

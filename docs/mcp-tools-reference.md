@@ -3,7 +3,7 @@
 > Auto-generated from `mcp-server/src/core/operations.ts`.
 > Run `npm run generate-tools-doc` to regenerate. Do not edit by hand.
 
-Total: **217** operations across **26** namespaces.
+Total: **231** operations across **27** namespaces.
 
 ## `vault.*` (32)
 
@@ -1633,6 +1633,192 @@ List shared Project identities with local binding health and registry diagnostic
 **Mutating:** no
 
 **Parameters:** none
+
+## `learning.*` (14)
+
+### `learning.probe.create`
+
+Socrates learning operation: learning.probe.create
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `sessionId` (string, required)
+- `jobId` (string, optional)
+- `sourceSnapshot` (object, required)
+- `evidenceSnapshot` (object, required)
+- `anchor` (string, required)
+- `atom` (string, required)
+- `chip` (string, required)
+- `userText` (string, required)
+- `latestReply` (string, required)
+- `configSnapshot` (object, optional)
+- `budgetSnapshot` (object, optional)
+
+### `learning.probe.run`
+
+Socrates learning operation: learning.probe.run
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `jobId` (string, required)
+- `owner` (string, optional)
+
+### `learning.question.list`
+
+Socrates learning operation: learning.question.list
+
+**Mutating:** no
+
+**Parameters:**
+
+- `sessionId` (string, required)
+- `since` (number, optional)
+- `limit` (number, optional)
+
+### `learning.question.release`
+
+Socrates learning operation: learning.question.release
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `sessionId` (string, required)
+- `since` (number, optional)
+- `limit` (number, optional)
+
+### `learning.session.close`
+
+Socrates learning operation: learning.session.close
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `sessionId` (string, required)
+
+### `learning.session.inspect`
+
+Socrates learning operation: learning.session.inspect
+
+**Mutating:** no
+
+**Parameters:**
+
+- `sessionId` (string, required)
+
+### `learning.session.open`
+
+Socrates learning operation: learning.session.open
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `project` (string, required)
+- `sessionId` (string, optional)
+- `agentId` (string, required)
+- `profileId` (string, required)
+- `profileRevision` (number, required)
+- `bindingId` (string, required)
+- `bindingRevision` (number, required)
+- `threadId` (string, required)
+- `mode` (string, required, enum: `socratic` | `explain_zero` | `examples` | `free` | `custom` | `writeback`)
+- `customTemplate` (string, optional)
+- `contextFingerprint` (string, optional)
+- `memoryRevisionId` (string, optional)
+- `query` (string, optional)
+- `maxTurns` (number, optional)
+- `maxProbes` (number, optional)
+
+### `learning.session.read`
+
+Socrates learning operation: learning.session.read
+
+**Mutating:** no
+
+**Parameters:**
+
+- `sessionId` (string, required)
+
+### `learning.session.resume`
+
+Socrates learning operation: learning.session.resume
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `sessionId` (string, required)
+
+### `learning.turn.run`
+
+Socrates learning operation: learning.turn.run
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `sessionId` (string, required)
+- `turnId` (string, optional)
+- `userInput` (string, required)
+- `query` (string, optional)
+- `evidenceSnapshot` (object, optional)
+
+### `learning.writeback.apply`
+
+Socrates learning operation: learning.writeback.apply
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `writebackId` (string, required)
+- `expectedRevision` (number, required)
+- `approvedBy` (string, required)
+- `approvalToken` (string, required)
+
+### `learning.writeback.create`
+
+Socrates learning operation: learning.writeback.create
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `sessionId` (string, required)
+- `artifactId` (string, required)
+- `title` (string, required)
+- `content` (string, required)
+- `sourceNodes` (array, optional)
+- `actor` (string, optional)
+
+### `learning.writeback.promote`
+
+Socrates learning operation: learning.writeback.promote
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `writebackId` (string, required)
+- `expectedRevision` (number, required)
+- `approvedBy` (string, required)
+
+### `learning.writeback.review`
+
+Socrates learning operation: learning.writeback.review
+
+**Mutating:** yes
+
+**Parameters:**
+
+- `writebackId` (string, required)
+- `expectedRevision` (number, required)
 
 ## `ingest.*` (2)
 

@@ -60,6 +60,9 @@ import {
 import { createDefaultHostCapabilityTransportFactory } from '../host-capabilities/transport.js';
 import { makeLegacyAgentMigrationOps } from '../agent-domain/legacy-migration.js';
 import { makeAgentDomainOps } from '../agent-domain/operations.js';
+import { makeSocratesOps } from '../learning/socrates.js';
+import type { LearningService } from '../learning/contracts.js';
+import { AgentDomainService } from '../../../packages/agent-domain/dist/src/index.js';
 import { makeVisualWorkspaceOps } from '../visual-workspace/operations.js';
 import { makeAdapterGraphOps } from '../adapters/graph-query.js';
 import type {
@@ -760,6 +763,8 @@ export interface AllOperationsDeps {
   /** Reuse the host's authoritative Settings service instead of creating a second one. */
   settingsOptions?: SettingsOperationsOptions;
   settingsService?: SettingsService;
+  /** Governed learning service; when supplied Socrates primary turns use the receipt pipeline. */
+  learningService?: LearningService;
   environment?: NodeJS.ProcessEnv;
   /** Host-specific OBC process adapter. */
   obcRunner?: ObcRunner;
@@ -794,6 +799,36 @@ export function makeAllOperations(deps: AllOperationsDeps): Operation[] {
     { vaultPath },
   );
   const agentWikiFeatures = resolveAgentWikiFeatureFlags();
+  const projectMemoryOps = makeProjectMemoryOps(vaultPath, { store: deps.store });
+  const projectMemoryByName = new Map(projectMemoryOps.map((operation) => [operation.name, operation]));
+  const socratesAgentDomain = new AgentDomainService({ stateRoot: join(vaultPath, '_llmwiki', 'agent-domain', 'v1') });
+  const invokeProjectMemory = async (name: string, ctx: Parameters<Operation['handler']>[0], params: Record<string, unknown>): Promise<unknown> => {
+    const operation = projectMemoryByName.get(name);
+    if (!operation) throw new Error('Project memory operation unavailable: ' + name);
+    return operation.handler(ctx, params);
+  };
+  const socratesOps = makeSocratesOps({
+    vaultPath,
+    settingsService,
+    ...(deps.environment ? { environment: deps.environment } : {}),
+    agentDomain: socratesAgentDomain,
+    ...(deps.learningService ? { learningService: deps.learningService } : {}),
+    projectMemorySave: (ctx, params) => invokeProjectMemory('memory.research.record.save', ctx, params),
+    promotion: async (ctx, writeback, approvedBy) => {
+      if (!writeback.researchContentHash) throw new Error('reviewed research content hash is unavailable');
+      const slug = writeback.title.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 96) || 'socrates-learning';
+      return invokeProjectMemory('memory.project.knowledge.promote', ctx, {
+        project: writeback.projectId,
+        recordId: writeback.recordId,
+        expectedContentHash: writeback.researchContentHash,
+        reviewer: approvedBy,
+        title: writeback.title,
+        slug,
+        citations: writeback.sourceNodes.length ? writeback.sourceNodes : [writeback.draftPath],
+        apply: true,
+      }) as Promise<Record<string, unknown>>;
+    },
+  });
   compileTrigger?.setEnvironmentResolver?.(() => resolveAgentModelProcessEnvironment(settingsService));
   const projectOps = makeProjectOps(vaultPath, { store: deps.store });
   const projectOpsByName = new Map(projectOps.map((operation) => [operation.name, operation]));
@@ -1597,7 +1632,8 @@ export function makeAllOperations(deps: AllOperationsDeps): Operation[] {
     ...makeGraphOps(contextCoreLoader, vaultPath),
     ...makeVaultWriteOps(vaultPath, contextCoreLoader),
     ...makeMemoryOps(vaultPath),
-    ...makeProjectMemoryOps(vaultPath, { store: deps.store }),
+    ...projectMemoryOps,
+    ...socratesOps,
     ...projectOps,
     ...makeProjectHubOps(registry, settingsService, {
       loadVisualTriage: projectHubIntegration.loadVisualTriage,
