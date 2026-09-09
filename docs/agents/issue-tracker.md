@@ -2,24 +2,61 @@
 
 ## Source of truth
 
-This repository uses local Markdown issues as the executable work tracker.
+This repository uses the Work-OS issue notes as the canonical local issue
+state. The `k-atana` project is synchronized with Multica through the
+supported `project.mc.sync` adapter and the `multica` CLI.
 
-- Active issues: `01-Projects/<project>/issues/<slug>.md`
-- Retired work: `10-Projects/<project>/docket/**`
-- Agent drafts: `00-Inbox/AI-Output/<agent>/` or
-  `10-Projects/<project>/agents/<agent>/`
+- Local issues: `01-Projects/<project>/issues/<slug>.md`
+- Local project: `k-atana`
+- Multica project UUID: `8f7b4dd2-710a-4be9-8faf-db9345c5e9c4`
+- Sync receipt: `01-Projects/<project>/sync-receipts/multica-last.json`
+- Derived board: `01-Projects/<project>/board.md`
 
-The Gitea remote is used for source control. No automatic Gitea issue workflow
-is configured for these skills, so do not create GitHub/GitLab issues or use
-`.scratch/` as a competing tracker.
+Do not use the supplied Gitea URL as the active issue-tracker endpoint for
+these skills. The Multica adapter is the supported integration boundary.
 
-## Issue contract
+## Sync workflow
 
-Read the issue frontmatter and acceptance criteria before implementation.
-Keep status, verification evidence, and blocking relationships in the issue.
-Use the project's existing vocabulary and paths.
+Use `project.mc.sync` rather than an undocumented HTTP client:
 
-## Triage
+```text
+project.mc.sync
+  project=k-atana
+  multica_project_id=8f7b4dd2-710a-4be9-8faf-db9345c5e9c4
+  direction=bidirectional
+  lang=zh
+```
 
-Apply the mappings in `docs/agents/triage-labels.md` when triage skills refer
-to canonical roles.
+Use `direction=pull` to import or refresh Multica issues locally. Use
+`direction=push` to update already-mapped Multica issues from local notes.
+Use `direction=bidirectional` only when both sides need synchronization.
+
+An optional `issue_identifier` such as `CERE-269` limits `push` or
+`bidirectional` synchronization to one mapped issue.
+
+## Mapping and safety rules
+
+Pulled issues carry these mapping fields:
+
+- `mc-id`
+- `mc-identifier`
+- `mc-project-id`
+- `mc-revision`
+- `mc-fingerprint`
+- `mc-status`
+- `mc-assignee-id`
+
+Never remove or hand-edit mapping fields unless repairing a documented
+migration. Unmapped local issues are not created remotely implicitly.
+
+Bidirectional synchronization reports a conflict when both the local
+fingerprint and the stored Multica revision changed. Resolve the conflict
+explicitly before retrying; never overwrite either side blindly.
+
+The sync writes bounded success/error counts, timestamps, and conflicts to
+the sync receipt. Inspect the receipt before claiming synchronization
+completed successfully.
+
+Do not place Multica credentials or tokens in the repository, issue notes,
+sync receipts, or command output.
+

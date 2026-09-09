@@ -43,12 +43,9 @@ BMAD-lite supplements Work-OS; it does not create a second task system.
 
 ### Issue tracker
 
-Executable work is tracked as local Markdown issues under
-`01-Projects/<project>/issues/`; see `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Use the five default labels defined in `docs/agents/triage-labels.md`.
+This repository's Work-OS issues are synchronized with the Multica
+`k-atana` project through the supported `project.mc.sync` adapter; see
+`docs/agents/issue-tracker.md`.
 
 ### Domain docs
 

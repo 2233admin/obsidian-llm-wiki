@@ -3,9 +3,7 @@
 How engineering skills should consume this repository's domain documentation
 when exploring the codebase.
 
-## Before exploring
-
-Read these before exploring a domain:
+## Before exploring, read these
 
 - `CONTEXT.md` at the repository root.
 - Relevant decisions under `docs/adr/`.
@@ -13,8 +11,8 @@ Read these before exploring a domain:
   `docs/AGENT_WORKFLOW_INTEGRATION.md`, `docs/MEMORY_GOVERNANCE.md`,
   `docs/INGEST.md`, and `docs/LOCAL_PROJECTS.md`.
 
-If a referenced ADR does not exist, continue without inventing one. Create
-domain documentation lazily when a decision or vocabulary gap requires it.
+If a referenced file does not exist, proceed without creating it solely for
+setup.
 
 ## File structure
 
@@ -24,15 +22,26 @@ This is a single-context repository:
 /
 ├── CONTEXT.md
 ├── docs/adr/
-└── packages/ and application sources
+├── packages/*/src/
+├── mcp-server/src/
+└── obsidian-plugin/src/
 ```
 
-## Vocabulary
+The repository has multiple packages, but they share one domain vocabulary
+and one root context document. Do not invent package-local domain contexts
+unless the project explicitly adopts a multi-context layout.
 
-Use the terminology defined in `CONTEXT.md` for issues, plans, tests, and
-refactor proposals. Do not introduce synonyms for established domain terms.
+## Use the glossary vocabulary
 
-## ADR conflicts
+When naming a domain concept in an issue, refactor proposal, hypothesis, or
+test, use the term defined in `CONTEXT.md`. Do not replace canonical terms
+with synonyms that the glossary explicitly avoids.
 
-If a proposed change contradicts an existing ADR, surface the conflict
-explicitly instead of silently overriding it.
+If a required concept is absent from the glossary, treat that as a domain
+documentation gap and surface it for `/domain-modeling`.
+
+## Flag ADR conflicts
+
+If proposed work contradicts an existing ADR, identify the ADR explicitly
+before proceeding. Do not silently override an established decision.
+
