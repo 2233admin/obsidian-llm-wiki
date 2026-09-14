@@ -1,6 +1,8 @@
 import {
   toProblemIntakeDiagnosticCandidates,
   validatePluginDiagnosticReport,
+  type PluginDiagnosticReport,
+  type PluginDiagnosticStatusCode,
   type ProblemIntakeDiagnosticCandidate,
 } from "./contracts.js";
 
@@ -13,6 +15,7 @@ export interface PluginDiagnosticPipelineReceipt {
   providerId: string;
   candidateCount: number;
   observationIds: string[];
+  diagnosticCodes?: PluginDiagnosticStatusCode[];
 }
 
 /**
@@ -27,9 +30,20 @@ export async function submitPluginDiagnosticReportToProblemIntake(
   observe: (
     candidate: ProblemIntakeDiagnosticCandidate,
   ) => Promise<PluginDiagnosticObservationReceipt>,
+  observePluginDiagnosticReport?: (
+    report: PluginDiagnosticReport,
+  ) => Promise<void>,
 ): Promise<PluginDiagnosticPipelineReceipt> {
   const report = validatePluginDiagnosticReport(rawReport);
   const candidates = toProblemIntakeDiagnosticCandidates(report);
+  if (report.diagnostics.length > 0 && !observePluginDiagnosticReport) {
+    throw new Error(
+      "Plugin diagnostic report observer is required for adapter diagnostics",
+    );
+  }
+  if (observePluginDiagnosticReport) {
+    await observePluginDiagnosticReport(structuredClone(report));
+  }
   const observationIds: string[] = [];
   for (const candidate of candidates) {
     const receipt = await observe(structuredClone(candidate));
@@ -49,5 +63,8 @@ export async function submitPluginDiagnosticReportToProblemIntake(
     providerId: report.provider.id,
     candidateCount: candidates.length,
     observationIds,
+    ...(report.diagnostics.length > 0
+      ? { diagnosticCodes: report.diagnostics.map((diagnostic) => diagnostic.code) }
+      : {}),
   };
 }

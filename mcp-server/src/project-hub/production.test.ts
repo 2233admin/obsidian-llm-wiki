@@ -198,6 +198,65 @@ test("production integration composes real maps, observations, Forge receipts, a
   }
 });
 
+test("production integration projects status-only plugin diagnostics into provider health", async () => {
+  const root = mkdtempSync(join(tmpdir(), "llmwiki-project-hub-status-"));
+  try {
+    const dependencies = createProductionProblemIntakeDependencies(root, {
+      async call() {
+        throw new Error("Project operations are not used by this test");
+      },
+    });
+    const integration = createProductionProjectHubIntegration({
+      vaultPath: root,
+      problemIntake: dependencies,
+    });
+
+    await integration.observePluginDiagnosticReport({
+      schemaVersion: "1.0.0",
+      projectId: "project/alpha",
+      provider: {
+        id: "obsidian-plugin/dataview-diagnostics",
+        version: "1.0.0",
+        pluginId: "dataview",
+        pluginVersion: "0.5.70",
+      },
+      scan: {
+        traceId: "trace/dataview-status-only",
+        operation: "obsidian.plugin.dataview.diagnostics.read",
+        observedAt: "2026-07-19T12:00:00.000Z",
+        health: "unavailable",
+      },
+      findings: [],
+      diagnostics: [{
+        schemaVersion: "1.0.0",
+        code: "absent",
+        providerId: "obsidian-plugin/dataview-diagnostics",
+        pluginId: "dataview",
+        health: "unavailable",
+        summary: "The optional Dataview plugin is not installed.",
+        observedAt: "2026-07-19T12:00:00.000Z",
+        traceId: "trace/dataview-status-only",
+        retryable: false,
+        remediations: [],
+      }],
+    });
+
+    const projection = await integration.loadVisualTriage({
+      projectId: "project/alpha",
+      generatedAt: "2026-07-19T12:01:00.000Z",
+      vaultPath: root,
+    });
+    assert.deepEqual(projection.providerHealth, [{
+      providerId: "obsidian-plugin/dataview-diagnostics",
+      health: "unavailable",
+      observedAt: "2026-07-19T12:00:00.000Z",
+      diagnosticCode: "absent",
+    }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("production loader degrades missing and malformed project data without leaking unsafe receipt material", async () => {
   const root = mkdtempSync(join(tmpdir(), "llmwiki-project-hub-safe-"));
   try {

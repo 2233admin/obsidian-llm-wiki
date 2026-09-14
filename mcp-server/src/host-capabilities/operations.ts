@@ -73,6 +73,7 @@ import {
   submitPluginDiagnosticReportToProblemIntake,
   validatePluginDiagnosticReport,
   type PluginDiagnosticObservationReceipt,
+  type PluginDiagnosticReport,
   type ProblemIntakeDiagnosticCandidate,
 } from "./plugin-diagnostics/index.js";
 
@@ -93,6 +94,9 @@ export interface HostCapabilityOperationsOptions {
   observePluginDiagnostic?: (
     candidate: ProblemIntakeDiagnosticCandidate,
   ) => Promise<PluginDiagnosticObservationReceipt>;
+  observePluginDiagnosticReport?: (
+    report: PluginDiagnosticReport,
+  ) => Promise<void>;
 }
 
 interface AuthorizedProject {
@@ -1515,6 +1519,7 @@ export function makeHostCapabilityOps(
           await submitPluginDiagnosticReportToProblemIntake(
             report,
             options.observePluginDiagnostic,
+            options.observePluginDiagnosticReport,
           );
         return { projectId: authorized.projectId, result, problemIntake };
       }),

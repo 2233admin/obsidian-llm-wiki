@@ -336,6 +336,30 @@ function pluginDiagnosticReport(
   };
 }
 
+function statusOnlyPluginDiagnosticReport(
+  state: Fixture,
+  operation: string,
+): PluginDiagnosticReport {
+  const report = pluginDiagnosticReport(state, operation);
+  return {
+    ...report,
+    scan: { ...report.scan, health: "unavailable" },
+    findings: [],
+    diagnostics: [{
+      schemaVersion: PLUGIN_DIAGNOSTIC_SCHEMA_VERSION,
+      code: "absent",
+      providerId: report.provider.id,
+      pluginId: report.provider.pluginId,
+      health: "unavailable",
+      summary: "The optional Dataview plugin is not installed.",
+      observedAt: report.scan.observedAt,
+      traceId: report.scan.traceId,
+      retryable: false,
+      remediations: [],
+    }],
+  };
+}
+
 async function preparePluginDiagnosticInvocation(
   state: Fixture,
   operations: Map<string, Operation>,
@@ -853,6 +877,59 @@ describe("Host Capability Operation[] factory", () => {
         providerId: "obsidian-plugin/dataview-diagnostics",
         candidateCount: 1,
         observationIds: ["problem/dataview-index-stale"],
+      });
+    } finally {
+      rmSync(state.root, { recursive: true, force: true });
+    }
+  });
+
+  it("routes status-only plugin diagnostics into the Project Hub observer", async () => {
+    const diagnosticOperation =
+      "obsidian.plugin.dataview.diagnostics.read";
+    const state = await fixture({ grantOperation: diagnosticOperation });
+    const observedReports: PluginDiagnosticReport[] = [];
+    try {
+      const operations = operationsByName(makeHostCapabilityOps(state.root, {
+        now: () => TEST_NOW_MS,
+        settingsService: state.settingsService,
+        environment: state.environment,
+        transportFactory: async () => ({
+          invoke: async () => statusOnlyPluginDiagnosticReport(state, diagnosticOperation),
+        }),
+        observePluginDiagnostic: async () => {
+          throw new Error("status-only reports must not create findings");
+        },
+        observePluginDiagnosticReport: async (report) => {
+          observedReports.push(report);
+        },
+      }));
+      const prepared = await preparePluginDiagnosticInvocation(
+        state,
+        operations,
+        diagnosticOperation,
+      );
+      const result = await call(
+        operations,
+        state.operationContext,
+        "host.proxy.invoke",
+        {
+          ...state.access,
+          planId: prepared.planId,
+          descriptorId: "expert/code-review",
+          descriptorVersion: "1.0.0",
+          operation: diagnosticOperation,
+          describedDescriptorFingerprint: prepared.descriptorFingerprint,
+          input: {},
+        },
+      );
+      assert.equal(observedReports.length, 1);
+      assert.equal(observedReports[0]?.diagnostics[0]?.code, "absent");
+      assert.deepEqual(result.problemIntake, {
+        traceId: "trace/host-plugin-scan",
+        providerId: "obsidian-plugin/dataview-diagnostics",
+        candidateCount: 0,
+        observationIds: [],
+        diagnosticCodes: ["absent"],
       });
     } finally {
       rmSync(state.root, { recursive: true, force: true });

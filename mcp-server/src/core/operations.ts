@@ -1664,6 +1664,7 @@ export function makeAllOperations(deps: AllOperationsDeps): Operation[] {
         ?? createDefaultHostCapabilityTransportFactory({ environment: deps.environment }),
       settingsService,
       observePluginDiagnostic: projectHubIntegration.observePluginDiagnostic,
+      observePluginDiagnosticReport: projectHubIntegration.observePluginDiagnosticReport,
     }),
     ...makeAgentDomainOps(vaultPath, {
       recoveryRuntime,

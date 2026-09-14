@@ -682,7 +682,16 @@ def _apply_migration_plan_locked(
             raise MigrationConflict("Batch ID is already used by a different plan")
     targets = _validate_plan(vault, plan, manifest=manifest)
     if manifest is not None and manifest.get("state") == "completed":
-        return {**manifest, "manifest_path": manifest_path.as_posix()}
+        return {
+            **manifest,
+            "apply": True,
+            "written": [
+                target.as_posix()
+                for entry, target in zip(manifest["actions"], targets)
+                if entry.get("status") == "completed"
+            ],
+            "manifest_path": manifest_path.as_posix(),
+        }
     if manifest is None:
         manifest_actions = []
         for index, (action, target) in enumerate(zip(plan.get("actions", []), targets)):
@@ -737,6 +746,7 @@ def _apply_migration_plan_locked(
                 raise StalePrecondition(
                     f"Completed migration action drifted: {entry['path']}")
             prior_after_hashes[action["path"]] = entry["after_hash"]
+            written.append(target.as_posix())
             continue
         expected_before = prior_after_hashes.get(
             action["path"], entry.get("before_hash")
@@ -831,6 +841,7 @@ def _restore_migration_locked(
                 raise StalePrecondition(
                     f"Restored file drifted: {restore_entry['path']}"
                 )
+            result["restored"].append(target.as_posix())
         elif actual not in {restore_entry["current_hash"], restore_hash}:
             raise StalePrecondition(
                 "Migrated file changed after apply and cannot be restored safely: "

@@ -119,6 +119,3 @@ uv.lock
 # Agent working directories
 .pi-glla/
 .scratch/
-
-# Agent runtime (untracked, pending decision)
-mcp-server/src/agent-runtime/

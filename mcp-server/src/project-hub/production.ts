@@ -21,8 +21,10 @@ import type {
 import { ProblemIntakeExecutor } from "../problem-intake/executor.js";
 import type {
   PluginDiagnosticObservationReceipt,
+  PluginDiagnosticReport,
   ProblemIntakeDiagnosticCandidate,
 } from "../host-capabilities/plugin-diagnostics/index.js";
+
 import {
   PROJECT_HUB_PROJECTION_SCHEMA_VERSION,
   type ObservationProjectionInput,
@@ -54,6 +56,7 @@ export interface ProductionProjectHubIntegration {
   observePluginDiagnostic(
     candidate: ProblemIntakeDiagnosticCandidate,
   ): Promise<PluginDiagnosticObservationReceipt>;
+  observePluginDiagnosticReport(report: PluginDiagnosticReport): Promise<void>;
 }
 
 export interface ProductionProjectHubIntegrationOptions {
@@ -560,6 +563,18 @@ export function createProductionProjectHubIntegration(
           projectObservation(vaultRoot, observation, contributionReceipts)
         ),
         providerHealth: mergeProviderHealth(observations, diagnostics),
+      });
+    },
+    async observePluginDiagnosticReport(report) {
+      const diagnostic = report.diagnostics[0];
+      const observedAt = diagnostic?.observedAt ?? report.scan.observedAt;
+      const existing = diagnostics.get(report.provider.id);
+      if (existing?.observedAt && existing.observedAt > observedAt) return;
+      diagnostics.set(report.provider.id, {
+        providerId: report.provider.id,
+        health: diagnostic?.health ?? report.scan.health,
+        observedAt,
+        ...(diagnostic ? { diagnosticCode: diagnostic.code } : {}),
       });
     },
 

@@ -109,6 +109,10 @@ class ProjectMigrationFixture(unittest.TestCase):
         self.assertEqual(list(bindings), ["project/alpha"])
         migrated = self.vault / "01-Projects" / "alpha" / "issues" / "legacy-task.md"
         self.assertIn("entity: project/alpha/issue/legacy-task", migrated.read_text("utf-8"))
+        replayed = project_migration.apply_migration_plan(
+            plan, apply=True, batch_id="batch-one")
+        self.assertTrue(replayed["apply"])
+        self.assertEqual(replayed["written"], result["written"])
         # The retired docket is compatibility input only; apply never rewrites it.
         self.assertNotIn(
             str(self.vault / "10-Projects" / "alpha" / "docket"),
@@ -123,8 +127,11 @@ class ProjectMigrationFixture(unittest.TestCase):
         dry = project_migration.restore_migration(
             self.vault, applied["manifest_path"])
         self.assertFalse(dry["apply"])
-        project_migration.restore_migration(
+        restored = project_migration.restore_migration(
             self.vault, applied["manifest_path"], apply=True)
+        replayed = project_migration.restore_migration(
+            self.vault, applied["manifest_path"], apply=True)
+        self.assertEqual(replayed["restored"], restored["restored"])
         after = _snapshot(self.vault)
         # Audit evidence remains; all pre-existing project data is byte-identical.
         after_project_data = {

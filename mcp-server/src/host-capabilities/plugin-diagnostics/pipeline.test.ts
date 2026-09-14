@@ -73,6 +73,49 @@ test("pipeline validates once, submits bounded candidates, and returns trace rec
   });
 });
 
+function statusOnlyReport() {
+  const report = rawReport();
+  return {
+    ...report,
+    scan: { ...report.scan, health: "unavailable" as const },
+    findings: [],
+    diagnostics: [{
+      schemaVersion: report.schemaVersion,
+      code: "absent" as const,
+      providerId: report.provider.id,
+      pluginId: report.provider.pluginId,
+      health: "unavailable" as const,
+      summary: "The optional Dataview plugin is not installed.",
+      observedAt: report.scan.observedAt,
+      traceId: report.scan.traceId,
+      retryable: false,
+      remediations: [],
+    }],
+  };
+}
+
+test("pipeline forwards adapter diagnostics when there are no findings", async () => {
+  const diagnostics: string[] = [];
+  const receipt = await submitPluginDiagnosticReportToProblemIntake(
+    statusOnlyReport(),
+    async () => {
+      throw new Error("status-only reports must not create Problem Intake findings");
+    },
+    async (report) => {
+      diagnostics.push(report.diagnostics.map((diagnostic) => diagnostic.code).join(","));
+    },
+  );
+
+  assert.deepEqual(diagnostics, ["absent"]);
+  assert.deepEqual(receipt, {
+    traceId: "trace/dataview-pipeline-001",
+    providerId: "obsidian-plugin/dataview-diagnostics",
+    candidateCount: 0,
+    observationIds: [],
+    diagnosticCodes: ["absent"],
+  });
+});
+
 test("pipeline rejects undeclared payload before the first Problem Intake callback", async () => {
   const invalid = {
     ...rawReport(),
