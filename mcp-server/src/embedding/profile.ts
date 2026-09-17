@@ -6,6 +6,7 @@ export const EMBEDDING_ADAPTER_SCHEMA_VERSION = "openai-compatible/v1";
 export type BuiltInEmbeddingProfileId =
   | "ollama/bge-m3"
   | "ollama/qwen3-embedding:0.6b"
+  | "ollama/jina-v5-nano"
   | "jina/v5-omni-nano";
 
 export interface EmbeddingProfile {
@@ -64,6 +65,16 @@ export const BUILT_IN_EMBEDDING_PROFILES: Readonly<
     adapterSchemaVersion: EMBEDDING_ADAPTER_SCHEMA_VERSION,
     builtIn: true,
   }),
+  "ollama/jina-v5-nano": Object.freeze({
+    schemaVersion: EMBEDDING_PROFILE_SCHEMA_VERSION,
+    id: "ollama/jina-v5-nano",
+    provider: "ollama",
+    endpoint: DEFAULT_ENDPOINT,
+    model: "hf.co/jinaai/jina-embeddings-v5-text-nano-retrieval-GGUF:Q4_K_M",
+    dimensions: 768,
+    adapterSchemaVersion: EMBEDDING_ADAPTER_SCHEMA_VERSION,
+    builtIn: true,
+  }),
   "jina/v5-omni-nano": Object.freeze({
     schemaVersion: EMBEDDING_PROFILE_SCHEMA_VERSION,
     id: "jina/v5-omni-nano",
@@ -79,7 +90,7 @@ export const BUILT_IN_EMBEDDING_PROFILES: Readonly<
 export function resolveEmbeddingProfile(
   options: ResolveEmbeddingProfileOptions = {},
 ): EmbeddingProfile {
-  const requestedId = options.profileId ?? options.defaultProfileId ?? "ollama/bge-m3";
+  const requestedId = options.profileId ?? options.defaultProfileId ?? "ollama/jina-v5-nano";
   const builtIn = isBuiltInEmbeddingProfileId(requestedId)
     ? BUILT_IN_EMBEDDING_PROFILES[requestedId]
     : undefined;

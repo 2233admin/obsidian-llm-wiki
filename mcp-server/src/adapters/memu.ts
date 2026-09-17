@@ -142,7 +142,7 @@ export function resolveMemUAdapterConfig(
   const embeddingProfile = resolveEmbeddingProfile({
     profileId:
       configuredProfileId
-      ?? (legacyOllamaModel ? `custom/ollama/${legacyOllamaModel}` : "jina/v5-omni-nano"),
+      ?? (legacyOllamaModel ? `custom/ollama/${legacyOllamaModel}` : "ollama/jina-v5-nano"),
     ...(legacyOllamaModel ? { provider: "ollama" as const } : {}),
     endpoint:
       config.embedEndpoint
@@ -150,7 +150,7 @@ export function resolveMemUAdapterConfig(
       ?? environment.VAULT_MIND_EMBED_URL,
     model: embedModel,
     dimensions: config.embedDimensions,
-    defaultProfileId: "jina/v5-omni-nano",
+    defaultProfileId: "ollama/jina-v5-nano",
   });
   return {
     dsn: config.dsn ?? environment.MEMU_DSN ?? DEFAULT_DSN,

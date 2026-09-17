@@ -2,13 +2,13 @@
  * embedding-client -- thin HTTP client for OpenAI-compatible embedding
  * endpoints (ollama /v1/embeddings, vLLM, TEI, OpenAI itself).
  *
- * The built-in profiles support both BGE-M3 and Qwen3-Embedding 0.6B via
- * Ollama. VaultBrain keeps BGE-M3 as its compatibility default; other
- * consumers can select Qwen3 explicitly without changing global support.
+ * The built-in profiles support Jina v5 Nano via Ollama (768-dim, local),
+ * Jina v5 Omni Nano (768-dim, cloud API), and Qwen3-Embedding 0.6B via
+ * Ollama (1024-dim). Default is ollama/jina-v5-nano (local, offline capable).
  *
  * Env overrides:
  *   VAULT_MIND_EMBED_URL    default http://localhost:11434/v1/embeddings
- *   VAULT_MIND_EMBED_PROFILE default ollama/bge-m3
+ *   VAULT_MIND_EMBED_PROFILE default ollama/jina-v5-nano
  *   VAULT_MIND_EMBED_MODEL   optional explicit model override
  *
  * This module intentionally has no dependency on the adapters layer --
@@ -24,7 +24,7 @@ import {
   type EmbeddingFingerprint,
 } from "./embedding/profile.js";
 
-const DEFAULT_PROFILE: BuiltInEmbeddingProfileId = "ollama/bge-m3";
+const DEFAULT_PROFILE: BuiltInEmbeddingProfileId = "ollama/jina-v5-nano";
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 export interface EmbedOpts {
