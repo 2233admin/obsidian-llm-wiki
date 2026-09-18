@@ -69,13 +69,14 @@
     "@obsidian-llm-wiki/visual-workspace": "file:../packages/visual-workspace",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.0",
-    "undici": "^7.29.0",
+    "undici": "^7.29.1",
     "ws": "^8.21.3"
   },
   "devDependencies": {
     "@types/node": "^26.2.0",
     "@types/ws": "^8.18.1",
     "esbuild": "^0.28.2",
+    "tsx": "^4.23.13",
     "typescript": "~7.0.2"
   },
   "engines": {

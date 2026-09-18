@@ -61,9 +61,9 @@ describe("MemUAdapter -- unavailable paths", () => {
     assert.equal(windows.memuSearchPy, "memu_search.py");
     assert.equal(windows.graphRecallTimeoutMs, 15_000);
     assert.equal(windows.memuSearchTimeoutMs, 20_000);
-    assert.equal(windows.embedProfileId, "jina/v5-omni-nano");
-    assert.equal(windows.embedEndpoint, "https://api.jina.ai/v1/embeddings");
-    assert.equal(windows.embedModel, "jina-embeddings-v5-omni-nano");
+    assert.equal(windows.embedProfileId, "ollama/jina-v5-nano");
+    assert.equal(windows.embedEndpoint, "http://localhost:11434/v1/embeddings");
+    assert.equal(windows.embedModel, "hf.co/jinaai/jina-embeddings-v5-text-nano-retrieval-GGUF:Q4_K_M");
     assert.equal(windows.embedDimensions, 768);
     assert.match(windows.embedFingerprint.digest, /^sha256:[a-f0-9]{64}$/);
 
