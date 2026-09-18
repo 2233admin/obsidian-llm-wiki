@@ -63,17 +63,17 @@
     "verify:bundle": "npm run rebuild && node scripts/verify-bundles.mjs"
   },
   "dependencies": {
-    "@electric-sql/pglite": "^0.5.6",
+    "@electric-sql/pglite": "^0.5.8",
     "@modelcontextprotocol/sdk": "^1.30.0",
-    "@obsidian-llm-wiki/agent-wiki-contracts": "file:../packages/agent-wiki-contracts",
-    "@obsidian-llm-wiki/visual-workspace": "file:../packages/visual-workspace",
+    "@obsidian-llm-wiki/agent-wiki-contracts": "file:..\\packages\\agent-wiki-contracts",
+    "@obsidian-llm-wiki/visual-workspace": "file:..\\packages\\visual-workspace",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.0",
-    "undici": "^7.29.1",
+    "undici": "^8.10.2",
     "ws": "^8.21.3"
   },
   "devDependencies": {
-    "@types/node": "^26.2.0",
+    "@types/node": "^26.6.1",
     "@types/ws": "^8.18.1",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.13",
