@@ -1,1 +1,9 @@
 schema: spec-driven
+context: |
+  Stack: TypeScript on Node 20 (obsidian-plugin/, shared domains in packages/, MCP server and CLI in mcp-server/), tests on Bun; optional Python 3.11 workers in compiler/.
+  Boundaries: the Obsidian plugin is the primary human product and control plane; shared TypeScript domains own product semantics; MCP and CLI are access surfaces that do not redefine them.
+  Optional capabilities (Python compiler, kb_meta, MemU, graph workers) degrade to explicit health states with remediation, never to an opaque startup failure.
+  Vault Markdown and Work-OS issues are durable truth; boards, caches, and runtime output are derived state.
+  Agents write unreviewed output only under 00-Inbox/AI-Output/<agent>/ or 10-Projects/<project>/agents/<agent>/; 20-Decisions/, 30-Architecture/, and 40-Runbooks/ change only through review.
+  source.register accepts only url and vaultPath inputs until the reserved inputs (repoPath, filePath, directoryPath, text) are implemented.
+  Verification: npx -y @fission-ai/openspec@1.6.0 validate --all --strict, plus the jobs in .github/workflows/ci.yml.
