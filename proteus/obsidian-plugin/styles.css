@@ -1,0 +1,302 @@
+.vault-mind-promote-plan {
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  background: var(--background-secondary);
+  padding: 8px;
+  border-radius: 6px;
+}
+
+.llmwiki-settings {
+  --llmwiki-ok: var(--color-green);
+  --llmwiki-warn: var(--color-yellow);
+  --llmwiki-bad: var(--color-red);
+}
+
+.llmwiki-settings > h1 {
+  margin-bottom: 4px;
+}
+
+.llmwiki-settings-intro {
+  color: var(--text-muted);
+  margin: 0 0 18px;
+  max-width: 720px;
+}
+
+.llmwiki-settings-overview {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-secondary);
+  padding: 14px;
+  margin-bottom: 18px;
+}
+
+.llmwiki-settings-overview-heading,
+.llmwiki-settings-actions {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.llmwiki-settings-overview-heading span,
+.llmwiki-settings-overview p {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.llmwiki-settings-actions {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.llmwiki-health-list {
+  display: grid;
+  gap: 1px;
+  margin-top: 12px;
+  background: var(--background-modifier-border);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.llmwiki-health {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  gap: 9px;
+  align-items: start;
+  background: var(--background-primary);
+  padding: 9px 10px;
+}
+
+.llmwiki-health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--llmwiki-ok);
+  margin-top: 4px;
+}
+
+.llmwiki-health-degraded .llmwiki-health-dot { background: var(--llmwiki-warn); }
+.llmwiki-health-unavailable .llmwiki-health-dot { background: var(--llmwiki-bad); }
+.llmwiki-health-disabled .llmwiki-health-dot { background: var(--text-faint); }
+
+.llmwiki-health strong,
+.llmwiki-health small {
+  display: block;
+}
+
+.llmwiki-health small {
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.llmwiki-agent-control-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin: 8px 0 12px;
+}
+
+.llmwiki-control-plane-modal {
+  width: min(1120px, 94vw);
+}
+
+.llmwiki-control-plane-modal .modal-content {
+  max-height: 86vh;
+  overflow: auto;
+}
+
+.llmwiki-control-plane-intro,
+.llmwiki-control-plane-empty,
+.llmwiki-control-section > p {
+  color: var(--text-muted);
+}
+
+.llmwiki-control-plane-error {
+  border-left: 3px solid var(--color-red);
+  color: var(--color-red);
+  padding-left: 10px;
+}
+
+.llmwiki-control-query,
+.llmwiki-consult-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  align-items: end;
+  margin: 16px 0;
+}
+
+.llmwiki-control-query label,
+.llmwiki-consult-controls label,
+.llmwiki-editor-field {
+  display: grid;
+  gap: 4px;
+}
+
+.llmwiki-control-query label span,
+.llmwiki-consult-controls label span,
+.llmwiki-editor-field span {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.llmwiki-control-section {
+  border-top: 1px solid var(--background-modifier-border);
+  margin-top: 22px;
+  padding-top: 14px;
+}
+
+.llmwiki-control-section h3,
+.llmwiki-control-card h4 {
+  margin-bottom: 4px;
+}
+
+.llmwiki-control-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.llmwiki-control-card {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  padding: 10px 12px;
+  margin: 8px 0;
+  min-width: 0;
+}
+
+.llmwiki-control-card pre {
+  max-height: 300px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.llmwiki-control-record {
+  border-top: 1px solid var(--background-modifier-border);
+  display: grid;
+  gap: 3px;
+  padding: 8px 0;
+}
+
+.llmwiki-control-record:first-of-type {
+  border-top: 0;
+}
+
+.llmwiki-control-record code,
+.llmwiki-control-record small {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.llmwiki-control-fact {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.32fr) 1fr;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.llmwiki-control-fact span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.llmwiki-control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.llmwiki-diagnostic,
+.llmwiki-proposal-summary {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.4fr) 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 0;
+}
+
+.llmwiki-diagnostic-warning { color: var(--color-yellow); }
+.llmwiki-diagnostic-error { color: var(--color-red); }
+
+.llmwiki-stale {
+  border-color: var(--color-yellow);
+}
+
+.llmwiki-proposal-warnings,
+.llmwiki-proposal-diff {
+  margin-top: 12px;
+}
+
+.llmwiki-proposal-change {
+  border-left: 3px solid var(--interactive-accent);
+  padding-left: 10px;
+  margin: 8px 0;
+}
+
+.llmwiki-editor-field {
+  margin: 10px 0;
+}
+
+.llmwiki-editor-field textarea {
+  min-height: 96px;
+}
+
+.llmwiki-ask-mate {
+  padding: 16px;
+}
+
+.llmwiki-ask-mate-context,
+.llmwiki-ask-mate-empty,
+.llmwiki-ask-mate-panel > p {
+  color: var(--text-muted);
+}
+
+.llmwiki-ask-mate-panel {
+  border-top: 1px solid var(--background-modifier-border);
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+.llmwiki-ask-mate-node {
+  align-items: center;
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(140px, 1fr) auto minmax(130px, 0.45fr) auto;
+  margin: 6px 0;
+  margin-inline-start: calc(var(--llmwiki-outline-depth) * 16px);
+}
+
+.llmwiki-ask-mate-panel pre {
+  background: var(--background-secondary);
+  border-radius: 6px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px;
+  white-space: pre-wrap;
+}
+
+.llmwiki-ask-mate-confirm {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.llmwiki-ask-mate-evidence {
+  align-items: start;
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .llmwiki-ask-mate-node {
+    grid-template-columns: 1fr auto;
+  }
+}

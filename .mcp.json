@@ -12,7 +12,7 @@
       "command": "repowise",
       "args": [
         "mcp",
-        "D:/projects/obsidian-llm-wiki",
+        "F:/projects/obsidian-llm-wiki",
         "--transport",
         "stdio"
       ],

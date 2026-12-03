@@ -1,0 +1,26 @@
+{
+  "name": "obsidian-llm-wiki",
+  "version": "0.4.0-beta.4",
+  "description": "Obsidian control surface for LLM Wiki settings, health, and governed knowledge operations.",
+  "main": "main.js",
+  "type": "module",
+  "scripts": {
+    "platforms:build": "node build-shared-domains.mjs",
+    "prebuild": "npm run platforms:build",
+    "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs",
+    "pretest": "npm run platforms:build",
+    "test": "node test-settings.mjs",
+    "pretypecheck": "npm run platforms:build",
+    "typecheck": "tsc --noEmit",
+    "verify:bundle-boundary": "node verify-production-bundle.mjs"
+  },
+  "license": "GPL-3.0-only",
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@types/node": "^26.1.1",
+    "esbuild": "^0.28.1",
+    "obsidian": "^1.13.1",
+    "typescript": "~7.0.2"
+  }
+}

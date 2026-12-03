@@ -56,8 +56,8 @@ Shared TypeScript capability boundary
 
 ## Known Issues
 
-- connector.js 和 MCP server 有 15 个 vault.* tool 完全重叠 — 待去重
-- main/master 分支策略未定 (master = obsidian-vault-bridge 在同仓库)
+- connector.js 和 MCP server 有 15 个 vault.* tool 完全重叠 — 待去重 _(2026-09-14 复审: still pending, owner TBD)_
+- main/master 分支策略未定 (master = obsidian-vault-bridge 在同仓库) _(2026-09-14 复审: still pending, owner TBD)_
 
 ## Run
 
