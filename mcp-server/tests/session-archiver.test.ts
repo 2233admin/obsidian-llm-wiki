@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const archiverPath = join(import.meta.dir, "..", "dist", "scripts", "session-archiver.js");
+const archiverPath = process.env.SESSION_ARCHIVER_BIN ?? join(import.meta.dir, "..", "dist", "scripts", "session-archiver.js");
 
 describe("session archiver redaction", () => {
   it("redacts secrets from issue descriptions and bodies", () => {
@@ -42,6 +42,13 @@ describe("session archiver redaction", () => {
         })}\n`,
       );
 
+      const dryRun = spawnSync("node", [archiverPath, "--vault", vault, "--dry-run"], {
+        encoding: "utf8",
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+      });
+      expect(dryRun.status, dryRun.stderr).toBe(0);
+      expect(existsSync(join(home, ".vault-mind", "session-archiver", "state.json"))).toBe(false);
+
       const result = spawnSync("node", [archiverPath, "--vault", vault], {
         encoding: "utf8",
         env: { ...process.env, HOME: home, USERPROFILE: home },
@@ -57,6 +64,8 @@ describe("session archiver redaction", () => {
         "utf8",
       );
 
+      expect(promptNote).toContain("review: draft");
+      expect(threadNote).toContain("review: draft");
       expect(promptNote).toContain("<REDACTED>");
       expect(promptNote).not.toContain(promptSecret);
       expect(promptNote).not.toContain(vaultPathSecret);

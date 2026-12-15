@@ -299,7 +299,7 @@ ${threadName}
     "type: issue",
     `entity: ${entity}`,
     "state: done",
-    "review: reviewed",
+    "review: draft",
     "kind: knowledge-task",
     `id: sessions/${slug}`,
     `description: ${description}`,
@@ -413,8 +413,10 @@ async function main() {
       }
     }
   }
-  state.lastSyncAt = (/* @__PURE__ */ new Date()).toISOString();
-  writeState(state);
+  if (!opts.dryRun) {
+    state.lastSyncAt = (/* @__PURE__ */ new Date()).toISOString();
+    writeState(state);
+  }
   console.error(`[session-archiver] Done. archived=${state.stats.totalArchived}, dups=${state.stats.duplicates}`);
   console.error(`[session-archiver] Stats: history=${state.stats.historySessions}, transcripts=${state.stats.transcriptSessions}, codex=${state.stats.codexSessions}`);
 }
