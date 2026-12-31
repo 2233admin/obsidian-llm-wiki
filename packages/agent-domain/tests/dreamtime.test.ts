@@ -53,7 +53,7 @@ describe("Dream Time governed memory", () => {
     const lockDirectory = join(root, "demo", "researcher");
     const lockPath = join(lockDirectory, ".lock");
     await mkdir(lockDirectory, { recursive: true });
-    await writeFile(lockPath, JSON.stringify({ schemaVersion: 1, ownerId: "crashed-owner", pid: 123, acquiredAt: "2020-01-01T00:00:00.000Z" }), "utf8");
+    await writeFile(lockPath, JSON.stringify({ schemaVersion: 1, ownerId: "crashed-owner", pid: 2_147_483_647, acquiredAt: "2020-01-01T00:00:00.000Z" }), "utf8");
     await utimes(lockPath, new Date(0), new Date(0));
     const memory = store(root, { lockTimeoutMs: 100, lockRetryMs: 5, staleLockMs: 10 });
     const proposal = await memory.createProposal(checkpointCandidate({ proposalId: "memory-proposal/stale-lock" }), "owner");
