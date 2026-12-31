@@ -52,7 +52,7 @@ describe("copy-on-write Agent Domain stores", () => {
     roots.push(root);
     const lockPath = join(root, "profiles", "stale-lock", ".lock");
     await mkdir(join(root, "profiles", "stale-lock"), { recursive: true });
-    await writeFile(lockPath, JSON.stringify({ schemaVersion: 1, ownerId: "crashed-owner", pid: 123, acquiredAt: "2020-01-01T00:00:00.000Z" }), "utf8");
+    await writeFile(lockPath, JSON.stringify({ schemaVersion: 1, ownerId: "crashed-owner", pid: 2_147_483_647, acquiredAt: "2020-01-01T00:00:00.000Z" }), "utf8");
     await utimes(lockPath, new Date(0), new Date(0));
     const domain = new AgentDomainService({
       stateRoot: root,
